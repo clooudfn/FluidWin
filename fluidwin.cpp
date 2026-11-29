@@ -3724,7 +3724,8 @@ static const UINT WM_APRI_LAUNCHER = WM_APP + 5;
 static std::atomic<bool> gLauncherTasto{false};   // false con un gioco a schermo intero o senza dock: lo Start resta normale
 static HHOOK gHookTasti = nullptr;
 static DWORD gThreadTasti = 0;
-static bool gWinGiu = false, gWinConAltro = false, gWinMaschera = false, gAltMaschera = false, gF4Preso = false;
+static std::atomic<bool> gWinGiu{false}, gWinConAltro{false}, gWinConMouse{false};
+static bool gWinMaschera = false, gAltMaschera = false, gF4Preso = false;
 static const ULONG_PTR FIRMA_PROVA_TASTI = 0x464C5054;   // "FLPT": tasti delle prove automatiche (solo con --log)
 static DWORD gFrecciaPresa = 0;   // Win+Su/Giu trattenuto: ripetizioni e rilascio di quella freccia restano qui
 static const UINT WM_VOLUME = WM_APP + 6, WM_PANORAMICA = WM_APP + 7, WM_RICERCA = WM_APP + 8, WM_IMPOSTAZIONI = WM_APP + 9, WM_PANNELLO = WM_APP + 10, WM_CHIUDI_FG = WM_APP + 11;
@@ -3764,6 +3765,13 @@ static const UINT WM_SINISTRO = WM_APP + 40;
 static const UINT WM_ZOOM_TASTO = WM_APP + 41;   // Win+Su/Giu trattenuto (wParam comando, lParam finestra)
 static UINT_PTR gTimerTr = 0;   // (thread del gancio) scadenza dei trattenuti
 static LRESULT CALLBACK suMouse(int code, WPARAM w, LPARAM l) {
+    if (code == HC_ACTION && gWinGiu.load(std::memory_order_relaxed)) {
+        if (w == WM_LBUTTONDOWN || w == WM_RBUTTONDOWN || w == WM_MBUTTONDOWN ||
+            w == WM_XBUTTONDOWN || w == WM_MOUSEWHEEL || w == WM_MOUSEHWHEEL) {
+            gWinConAltro.store(true, std::memory_order_relaxed);
+            gWinConMouse.store(true, std::memory_order_relaxed);
+        }
+    }
     if (code == HC_ACTION && w == WM_MOUSEMOVE) {
         const MSLLHOOKSTRUCT* m = (const MSLLHOOKSTRUCT*)l;
         if (m->dwExtraInfo != FIRMA_SINISTRO) {
@@ -3800,7 +3808,7 @@ static LRESULT CALLBACK suMouse(int code, WPARAM w, LPARAM l) {
             if (!vivo) { gTrAttesa = nullptr; gTrFino = 0; }
             // seconda pressione di un doppio clic: solo se sotto c'e' ancora la finestra del primo clic (non un'altra,
             // magari elevata, portata davanti nel frattempo: R20261114-022427-S6). Da qui aspetta la copertura
-            const bool doppio = vivo && giu && ora < gTrFino && PtInRect(&gTrFascia, m->pt) &&
+            const bool doppio = vivo && giu && !gWinGiu.load(std::memory_order_relaxed) && ora < gTrFino && PtInRect(&gTrFascia, m->pt) &&
                                 std::abs(m->pt.x - gTrPunto.x) <= GetSystemMetrics(SM_CXDOUBLECLK) && std::abs(m->pt.y - gTrPunto.y) <= GetSystemMetrics(SM_CYDOUBLECLK) &&
                                 GetAncestor(WindowFromPoint(m->pt), GA_ROOT) == gTrDoppioH;
             if (doppio) { gTrAttesa = gTrDoppioH; gTrFino = 0; }
@@ -3838,7 +3846,7 @@ static LRESULT CALLBACK suMouse(int code, WPARAM w, LPARAM l) {
         if (m->dwExtraInfo != FIRMA_DESTRO) {
             if (w == WM_RBUTTONDOWN) {
                 const bool vista = destro::vistaShell(m->pt);
-                gDestroPreso = gMenuDestro && uiViva() && !(GetAsyncKeyState(VK_SHIFT) & 0x8000) && vista;
+                gDestroPreso = gMenuDestro && uiViva() && !gWinGiu.load(std::memory_order_relaxed) && !(GetAsyncKeyState(VK_SHIFT) & 0x8000) && vista;
                 // (per il registro: perche' si' o perche' no, detto al thread principale)
                 if (gLog) PostMessageW(gMessaggi, WM_APP + 14, (gMenuDestro ? 1 : 0) | (uiViva() ? 2 : 0) | (vista ? 4 : 0), MAKELPARAM((short)m->pt.x, (short)m->pt.y));
                 if (gDestroPreso) return 1;
@@ -4033,11 +4041,12 @@ static LRESULT CALLBACK suTasto(int code, WPARAM w, LPARAM l) {
                     return 1;
                 }
             }
-            if (win && giu) { if (!gWinGiu) { gWinGiu = true; gWinConAltro = false; gWinMaschera = false; } }
+            if (win && giu) { if (!gWinGiu) { gWinGiu = true; gWinConAltro = false; gWinConMouse = false; gWinMaschera = false; } }
             else if (win) {
                 const bool solo = gWinGiu && !gWinConAltro;
+                const bool daMouse = gWinConMouse.exchange(false, std::memory_order_relaxed);
                 gWinGiu = false;
-                if (gWinMaschera) {
+                if (gWinMaschera || (daMouse && gTastoWin && viva)) {
                     gWinMaschera = false;
                     INPUT in[3]{};
                     for (auto& i : in) i.type = INPUT_KEYBOARD;
@@ -4059,6 +4068,15 @@ static LRESULT CALLBACK suTasto(int code, WPARAM w, LPARAM l) {
                     return 1;
                 }
             } else if (gWinGiu) gWinConAltro = true;
+        } else if (gWinGiu.load(std::memory_order_relaxed)) {
+            if (win && !giu) {
+                gWinGiu = false;
+                gWinConAltro = false;
+                gWinConMouse = false;
+                gWinMaschera = false;
+            } else if (!win) {
+                gWinConAltro = true;
+            }
         }
     }
     return CallNextHookEx(nullptr, code, w, l);
