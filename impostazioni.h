@@ -43,6 +43,7 @@ struct Valori {
     bool oraDock = false;         // ora e data in fondo al dock, dopo il centro di controllo
     int dockLato = 0;             // bordo del dock: 0 in basso, 1 in alto, 2 a sinistra, 3 a destra (1.3.0, Fase 3; il notch va in basso col dock in alto)
     bool dockAuto = true;         // dock a scomparsa sotto le finestre ingrandite o che lo coprono
+    bool dockGioco = true;        // nasconde del tutto il dock durante i giochi (non risale dal bordo)
     int dockSfocatura = SFOCATURA.predefinito;    // raggio in pixel a 96 DPI
     int dockOpacita = OPACITA_TINTA.predefinito;  // copertura della tinta sullo sfondo, in percento
     int dockSaturazione = SATURAZIONE.predefinito;
@@ -137,6 +138,7 @@ inline void carica() {
     v.winS = leggiDword(L"WinS", 1); v.tastoWin = leggiDword(L"TastoWin", 1); v.banner = leggiDword(L"Banner", 0); v.menuDestro = leggiDword(L"MenuDestro", 1);
     v.notch = leggiDword(L"Notch", 1); v.oraDock = leggiDword(L"OraDock", 0);
     v.dockAuto = leggiDword(L"DockAutoNascosto", 1);
+    v.dockGioco = leggiDword(L"DockGioco", 1);
     { const DWORD l = leggiDword(L"DockLato", 0); v.dockLato = l <= 3 ? (int)l : 0; }
     // La vecchia opacità attenuava tutto il vetro. La scala 20..100 corrisponde ora a una
     // tinta dal minimo al nuovo predefinito. Se già salvata, la nuova preferenza ha precedenza.
@@ -171,7 +173,7 @@ inline void salva() {
     scriviDword(L"Volume", v.volume); scriviDword(L"AngoloPanoramica", v.angolo); scriviDword(L"WinTab", v.winTab);
     scriviDword(L"WinS", v.winS); scriviDword(L"TastoWin", v.tastoWin); scriviDword(L"Banner", v.banner); scriviDword(L"MenuDestro", v.menuDestro); scriviDword(L"Lingua", (DWORD)v.lingua);
     scriviDword(L"Notch", v.notch); scriviDword(L"OraDock", v.oraDock);
-    scriviDword(L"DockAutoNascosto", v.dockAuto); scriviDword(L"DockLato", (DWORD)v.dockLato);
+    scriviDword(L"DockAutoNascosto", v.dockAuto); scriviDword(L"DockGioco", v.dockGioco); scriviDword(L"DockLato", (DWORD)v.dockLato);
     scriviDword(L"DockOpacitaTinta", (DWORD)v.dockOpacita); scriviDword(L"DockSfocatura", (DWORD)v.dockSfocatura);
     scriviDword(L"DockSaturazione", (DWORD)v.dockSaturazione); scriviDword(L"DockBordo", (DWORD)v.dockBordo);
     scriviDword(L"DockIcone", (DWORD)v.dockIcone); scriviDword(L"DockColore", v.dockColore);
@@ -516,6 +518,8 @@ private:
     const std::vector<Voce> voci = {
         {L"Nascondi automaticamente", L"Auto-hide",
          L"Spento: resta su anche sopra le finestre ingrandite", L"Off: it stays up over maximized windows too", &Valori::dockAuto, S_DOCK},
+        {L"Modalità gioco", L"Game awareness",
+         L"Nasconde del tutto il dock durante i giochi (non risale dal bordo)", L"Keeps the dock completely hidden while playing games", &Valori::dockGioco, S_DOCK},
         {L"Finestre ingrandite sopra il dock", L"Maximized windows above the dock",
          L"Come la barra di Windows: si fermano sopra. Spento: fino in fondo", L"Like the Windows taskbar: they stop above. Off: full screen", &Valori::dockSpazio, S_DOCK},
         {L"Segue il mouse sugli altri schermi", L"Follows the mouse to other screens",
