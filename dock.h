@@ -636,10 +636,11 @@ public:
         ultimoT = t;
         // una sola attesa del vblank: sull'ultimo Present del fotogramma
         bool p = pannelloDaDisegnare();
-        const bool lnc = launcherDaDisegnare();
+        bool lnc = launcherDaDisegnare();
         if (dirty || inMovimento) {
             render(t); diagFotogrammi++;
             p = pannelloDaDisegnare();   // la larghezza del dock puo' aver richiesto un nuovo disegno del centro
+            lnc = launcherDaDisegnare();
             controllaGpu(sc->Present(vsync && !p && !lnc ? 1 : 0, 0));
             dirty = false;
         }
@@ -2515,6 +2516,7 @@ private:
             allineaPannelloAlDock();
             usa(slot);
         }
+        if (launcherDalDock) allineaLauncherAlDock();
         applicaVetroCentro();
         zonaDockL = fondoL; zonaDockR = fondoR;
 
@@ -3918,6 +3920,9 @@ private:
     IDXGISwapChain1* scL = nullptr; IDCompositionTarget* targetL = nullptr; IDCompositionVisual* visualL = nullptr;
     IDCompositionEffectGroup* effettoL = nullptr; ID2D1Bitmap1* bersaglioL = nullptr;
     float LW = 0, LH = 0, LEXTRA = 0;      // misure del launcher; sotto, lo spazio fino all'icona da cui esce
+    float LWBASE = 0;
+    UINT larghezzaSuperficieLauncher = 0, altezzaSuperficieLauncher = 0;
+    int lColonneFisse = 6;
     float LHMAX = 0;                       // altezza della sua superficie (LH si adatta allo schermo a ogni apertura)
     HWND primaDelLauncher = nullptr;       // finestra in primo piano prima dell'apertura
     bool lRipreso = false;                 // primo piano gia' ripreso una volta dopo l'apertura (vedi WM_ACTIVATE)
@@ -4000,6 +4005,7 @@ private:
     bool launcherDaDisegnare() const;
 
     bool creaLauncher(HINSTANCE inst);
+    void allineaLauncherAlDock();
 
     static bool appUtile(const std::wstring& nome, const std::wstring& par);
 

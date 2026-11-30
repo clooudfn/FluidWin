@@ -121,7 +121,11 @@ inline auto Motore::raccogliIcone() -> bool {
 inline auto Motore::launcherDaDisegnare() const -> bool { return lAperto && (lDirty || lAnim); }
 
 inline auto Motore::creaLauncher(HINSTANCE inst) -> bool {
-    LW = std::ceil(760 * dpi); LH = LHMAX = std::ceil(580 * dpi); LEXTRA = std::ceil(160 * dpi);
+    LWBASE = LW = std::ceil(760 * dpi); LH = LHMAX = std::ceil(580 * dpi); LEXTRA = std::ceil(160 * dpi);
+    const int larghezzaMonitor = schermo.right - schermo.left;
+    const int altezzaMonitor = schermo.bottom - schermo.top;
+    larghezzaSuperficieLauncher = (UINT)std::clamp(larghezzaMonitor, (int)LWBASE, (int)D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION);
+    altezzaSuperficieLauncher = (UINT)std::clamp(std::max((int)(LHMAX + LEXTRA), altezzaMonitor), (int)(LHMAX + LEXTRA), (int)D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION);
     WNDCLASSW wl{}; wl.lpfnWndProc = procLauncher; wl.hInstance = inst; wl.lpszClassName = L"FluidWin.Launcher";
     wl.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClassW(&wl);
@@ -136,7 +140,7 @@ inline auto Motore::creaLauncher(HINSTANCE inst) -> bool {
     if (SUCCEEDED(hr)) hr = ad->GetParent(__uuidof(IDXGIFactory2), (void**)&fab);
     if (SUCCEEDED(hr)) {
         DXGI_SWAP_CHAIN_DESC1 sd{};
-        sd.Width = (UINT)LW; sd.Height = (UINT)(LH + LEXTRA); sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1;
+        sd.Width = larghezzaSuperficieLauncher; sd.Height = altezzaSuperficieLauncher; sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1;
         sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 2;
         sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL; sd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
         hr = fab->CreateSwapChainForComposition(dev, &sd, nullptr, &scL);
@@ -408,7 +412,7 @@ inline auto Motore::disegnaFileLauncher(bool scuro, D2D1_COLOR_F ink) -> bool {
 }
 
 // misure della griglia (coordinate del launcher)
-inline auto Motore::lColonne() const -> float { return 6; }
+inline auto Motore::lColonne() const -> float { return (float)std::max(6, lColonneFisse); }
 
 inline auto Motore::lCellaW() const -> float { return (LW - 48 * dpi) / lColonne(); }
 
@@ -431,12 +435,14 @@ inline auto Motore::lGrigliaTop() const -> float { return 84 * dpi; }
 inline auto Motore::lGrigliaBottom() const -> float { return LH - 14 * dpi - (float)lFileH; }
 
 inline auto Motore::lScrollMax() const -> double {
-    const int righe = ((int)filtrate.size() + 5) / 6;
+    const int cols = std::max(1, (int)lColonne());
+    const int righe = ((int)filtrate.size() + cols - 1) / cols;
     return std::max(0.0, (double)(righe * lCellaH() - (lGrigliaBottom() - lGrigliaTop())));
 }
 
 inline auto Motore::lCella(int i) const -> D2D1_RECT_F {
-    const float x = 24 * dpi + (i % 6) * lCellaW(), y = lGrigliaTop() + (i / 6) * lCellaH() - (float)lScroll;
+    const int cols = std::max(1, (int)lColonne());
+    const float x = 24 * dpi + (i % cols) * lCellaW(), y = lGrigliaTop() + (i / cols) * lCellaH() - (float)lScroll;
     return {x, y, x + lCellaW(), y + lCellaH()};
 }
 
@@ -457,6 +463,37 @@ inline auto Motore::prendiFuoco(HWND w) -> void {
     const DWORD a = fg ? GetWindowThreadProcessId(fg, nullptr) : 0, b = GetCurrentThreadId();
     // (mai agganciati a un'app che non risponde: il suo input bloccato bloccherebbe anche quello di FluidWin)
     if (a && a != b && !IsHungAppWindow(fg) && AttachThreadInput(b, a, TRUE)) { SetForegroundWindow(w); SetFocus(w); AttachThreadInput(b, a, FALSE); }
+}
+
+inline auto Motore::allineaLauncherAlDock() -> void {
+    if (IsRectEmpty(&baseVetroCentro)) return;
+    if (!verticale()) {
+        const LONG sinistra = std::max(schermo.left, baseVetroCentro.left);
+        const LONG destra = std::min(schermo.right, baseVetroCentro.right);
+        const LONG massimo = std::min(LONG(larghezzaSuperficieLauncher), schermo.right - schermo.left);
+        const LONG larghezza = std::min(massimo, std::max(destra - sinistra, (LONG)LWBASE));
+        const LONG x = std::clamp(sinistra + (destra - sinistra - larghezza) / 2,
+                                  schermo.left, std::max(schermo.left, schermo.right - larghezza));
+        if (rettLauncher.left == x && rettLauncher.right == x + larghezza && (LONG)LW == larghezza) return;
+        rettLauncher.left = metaVetroCentro.left = x;
+        rettLauncher.right = metaVetroCentro.right = x + larghezza;
+        LW = float(larghezza);
+    } else {
+        const LONG alto = std::max(schermo.top, baseVetroCentro.top);
+        const LONG basso = std::min(schermo.bottom, baseVetroCentro.bottom);
+        const LONG massimo = std::min(LONG(altezzaSuperficieLauncher), schermo.bottom - schermo.top);
+        const LONG altezza = std::min(massimo, std::max(basso - alto, (LONG)std::round(LHMAX)));
+        const LONG y = std::clamp(alto + (basso - alto - altezza) / 2,
+                                  schermo.top, std::max(schermo.top, schermo.bottom - altezza));
+        if (rettLauncher.top == y && rettLauncher.bottom == y + altezza && (LONG)LH == altezza) return;
+        rettLauncher.top = metaVetroCentro.top = y;
+        rettLauncher.bottom = metaVetroCentro.bottom = y + altezza;
+        LH = float(altezza);
+    }
+    const double mx = lScrollMax();
+    lScrollObj = std::clamp(lScrollObj, 0.0, mx);
+    lScroll = std::clamp(lScroll, 0.0, mx);
+    lDirty = true;
 }
 
 // Apre il launcher (o lo chiude, se e' gia' aperto): cresce dall'icona "App" del dock con un piccolo rimbalzo
@@ -494,6 +531,7 @@ inline auto Motore::apriLauncher() -> void {
     const POINT o = origine();
     const D2D1_POINT_2F bi = fis(0, yBaseRiposo() - S - PAD);   // bordo interno del dock (nella finestra del dock)
     const int stacco = (int)std::round(18 * dpi);
+    LW = LWBASE;
     int x0 = schermo.left + (int)std::round((schermo.right - schermo.left - LW) / 2), y0 = 0;
     if (lato == 0) {
         const int y1 = o.y + (int)std::round(bi.y) - stacco;
@@ -521,13 +559,22 @@ inline auto Motore::apriLauncher() -> void {
     // Come il centro di controllo: se il dock ha il suo vetro, e' lui ad allargarsi fino a diventare il launcher (niente
     // vetro a parte che cresce dall'icona). Senza (vetro non disponibile) resta la crescita dall'icona App
     launcherDalDock = vetro && !IsRectEmpty(&baseVetroCentro);
+    lColonneFisse = 6;
     if (launcherDalDock) {
         lScala = 1; lVel = 0; lAlfa = 1; lK = 0;
+        if (!verticale()) {
+            float totRiposo = 0;
+            disponi(std::vector<float>(voci.size(), S), &totRiposo);
+            const float maxW = (float)std::min(LONG(larghezzaSuperficieLauncher), schermo.right - schermo.left);
+            const float wRiposo = std::min(maxW, std::max(totRiposo + 2 * PAD, LWBASE));
+            lColonneFisse = std::max(6, (int)std::floor((wRiposo - 48 * dpi) / (118.0f * dpi)));
+        }
         metaVetroCentro = rettLauncher;
+        allineaLauncherAlDock();
         scrivi("launcher: nasce dal vetro del dock");
     }
     SetWindowRgn(launcher, nullptr, FALSE);
-    SetWindowPos(launcher, HWND_TOPMOST, x0, rettLauncher.top, (int)LW, (int)(LH + LEXTRA), SWP_NOACTIVATE);
+    SetWindowPos(launcher, HWND_TOPMOST, rettLauncher.left, rettLauncher.top, (int)LW, launcherDalDock ? (int)LH : (int)(LH + LEXTRA), SWP_NOACTIVATE);
     posizionaLauncher();
     if (!launcherDalDock) ShowWindow(vetroLauncher, SW_SHOWNOACTIVATE);
     ShowWindow(launcher, SW_SHOW);
@@ -572,6 +619,9 @@ inline auto Motore::posizionaLauncher() -> void {
         visualL->SetTransform(D2D1::Matrix3x2F::Identity());
         effettoL->SetOpacity(u * u * (3 - 2 * u));
         const RECT& r = rettLauncher;
+        RECT attuale{};
+        if (!GetWindowRect(launcher, &attuale) || !EqualRect(&attuale, &r))
+            SetWindowPos(launcher, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
         visualL->SetClip(D2D1::RectF(float(std::max(0L, rettVetro.left - r.left)), float(std::max(0L, rettVetro.top - r.top)),
                                      float(std::max(0L, rettVetro.right - r.left)), float(std::max(0L, rettVetro.bottom - r.top))));
         dcomp->Commit();
@@ -781,8 +831,9 @@ inline auto Motore::renderLauncher() -> bool {
             if (lAlfa != 1.0) anim = true;
         }
     }
+    if (launcherDalDock) allineaLauncherAlDock();
     posizionaLauncher();
-    if (!lChiusura && !anim && !lRegione) {
+    if (!launcherDalDock && !lChiusura && !anim && !lRegione) {
         // aperto: fuori dal launcher (sopra il dock) i clic devono passare
         SetWindowRgn(launcher, CreateRectRgn(0, 0, (int)LW, (int)LH), FALSE); lRegione = true;
     }
@@ -797,7 +848,8 @@ inline auto Motore::renderLauncher() -> bool {
             // ogni volta il ritardo dell'animazione, e lo scorrimento andava oltre e rimbalzava (R20261119-195720-S2).
             // Solo per una scelta fatta con la tastiera: rotella e barra hanno la precedenza (R20261119-195720-S1)
             if (lSelTastiera && !query.empty() && lSelFile < 0 && lSel >= 0 && lSel < (int)filtrate.size()) {
-                const int numeroRiga = lSel / 6;   // (divisione intera voluta: la riga della griglia, 6 app per riga)
+                const int cols = std::max(1, (int)lColonne());
+                const int numeroRiga = lSel / cols;
                 const double alto = lGrigliaBottom() - lGrigliaTop(), riga = numeroRiga * (double)lCellaH();
                 lScrollObj = std::max(riga + lCellaH() - alto, std::min(lScrollObj, riga));   // (non clamp: con una griglia piu' bassa di una riga il minimo supererebbe il massimo)
             }
@@ -808,7 +860,7 @@ inline auto Motore::renderLauncher() -> bool {
     if (sc != lScroll) { lScroll = sc; anim = true; }
     raccogliIcone();   // (quelle che arrivano dal thread rimettono lDirty)
 
-    const bool scuro = temaScuro();
+    const bool scuro = (launcherDalDock && !coloreAuto) ? fondoScuro : temaScuro();
     const D2D1_COLOR_F ink = scuro ? D2D1::ColorF(1, 1, 1, 0.92f) : D2D1::ColorF(0.08f, 0.08f, 0.1f, 0.88f);
     dc->SetTarget(bersaglioL);
     dc->BeginDraw();
@@ -989,6 +1041,7 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
             else if (w >= 32) { d->query += (wchar_t)w; d->filtra(); }
             return 0;
         case WM_KEYDOWN: {
+            const int cols = std::max(1, (int)d->lColonne());
             // Frecce su e giu' fra griglia e file: dall'ultima riga di app (o senza app) la freccia giu' entra nei file;
             // nei file su e giu' scorrono le righe, fino a "Cerca in Esplora file"; su dalla prima torna alla griglia.
             // Gli altri tasti di spostamento riportano nella griglia
@@ -1004,7 +1057,7 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
                         d->lDirty = true;
                         return 0;
                     }
-                    if (w == VK_DOWN && (d->filtrate.empty() || d->lSel + 6 >= (int)d->filtrate.size())) { d->lSelFile = validi ? 0 : r; d->lDirty = true; return 0; }
+                    if (w == VK_DOWN && (d->filtrate.empty() || d->lSel + cols >= (int)d->filtrate.size())) { d->lSelFile = validi ? 0 : r; d->lDirty = true; return 0; }
                 }
                 if (d->lSelFile >= 0 && (w == VK_LEFT || w == VK_RIGHT || w == VK_PRIOR || w == VK_NEXT || w == VK_HOME || w == VK_END)) {
                     d->lSelFile = -1;
@@ -1014,8 +1067,8 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
             int s = d->lSel;
             // pagine: tante righe quante se ne vedono
             const int righePagina = std::max(1, (int)((d->lGrigliaBottom() - d->lGrigliaTop()) / d->lCellaH()));
-            if (w == VK_LEFT) s--; else if (w == VK_RIGHT) s++; else if (w == VK_UP) s -= 6; else if (w == VK_DOWN) s += 6;
-            else if (w == VK_PRIOR) s -= 6 * righePagina; else if (w == VK_NEXT) s += 6 * righePagina;
+            if (w == VK_LEFT) s--; else if (w == VK_RIGHT) s++; else if (w == VK_UP) s -= cols; else if (w == VK_DOWN) s += cols;
+            else if (w == VK_PRIOR) s -= cols * righePagina; else if (w == VK_NEXT) s += cols * righePagina;
             else if (w == VK_HOME) s = 0; else if (w == VK_END) s = (int)d->filtrate.size() - 1;
             else break;
             // senza ricerca la prima freccia mostra solo la scelta attuale; la scelta si vede come il passaggio del mouse
