@@ -781,7 +781,6 @@ inline auto Motore::renderLauncher() -> bool {
             if (lAlfa != 1.0) anim = true;
         }
     }
-    posizionaLauncher();
     if (!lChiusura && !anim && !lRegione) {
         // aperto: fuori dal launcher (sopra il dock) i clic devono passare
         SetWindowRgn(launcher, CreateRectRgn(0, 0, (int)LW, (int)LH), FALSE); lRegione = true;
@@ -878,6 +877,7 @@ inline auto Motore::renderLauncher() -> bool {
     controllaGpu(dc->EndDraw());
     dc->SetTarget(bersaglio);
     lAnim = anim; lDirty = false;
+    posizionaLauncher();
     return true;
 }
 

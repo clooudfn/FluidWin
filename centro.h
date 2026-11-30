@@ -397,7 +397,9 @@ inline auto Motore::posizionaPannello(double k) -> void {
         metaVetroCentro = r;
         aperturaVetroCentro = k;
         applicaVetroCentro();
-        SetWindowPos(pannello, nullptr, r.left, r.top, r.right-r.left, r.bottom-r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        RECT cur{};
+        if (!GetWindowRect(pannello, &cur) || !EqualRect(&cur, &r))
+            SetWindowPos(pannello, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
         // I comandi restano a grandezza naturale. Entrano quando il vetro li ha raggiunti.
         const float u = float(std::clamp((k-.64)/.36, 0., 1.));
         effettoP->SetOpacity(u*u*(3-2*u)*pOpContenuto);
@@ -467,9 +469,18 @@ inline auto Motore::renderPannello() -> bool {
     if (rettPannello.bottom - rettPannello.top != alto) {   // (col dock in alto resta fermo il bordo in alto, sotto il dock)
         if (lato == 1) rettPannello.bottom = rettPannello.top + alto; else rettPannello.top = rettPannello.bottom - alto;
     }
-    if (slotCorrente == 0 && centroDalDock && molla(extraImpostazioni,velocitaExtraImpostazioni,
-            paginaImpostazioni ? extraImpostazioniObiettivo : 0, 230, 1.0, .1)) pAnimazione = true;
-    posizionaPannello(k); pK = k;
+    if (slotCorrente == 0 && centroDalDock) {
+        if (molla(extraImpostazioni, velocitaExtraImpostazioni,
+                paginaImpostazioni ? extraImpostazioniObiettivo : 0, 230, 1.0, .1)) pAnimazione = true;
+        if (!verticale()) allineaPannelloAlDock();
+        else {
+            const LONG w = std::min(LONG(larghezzaSuperficieCentro), LONG(std::round(PWMAX * scalaLato) + std::round(extraImpostazioni)));
+            if (lato == 2) rettPannello.right = std::min(schermo.right, rettPannello.left + w);
+            else rettPannello.left = std::max(schermo.left, rettPannello.right - w);
+            PW = float(rettPannello.right - rettPannello.left);
+        }
+    }
+    pK = k;
     if (paginaImpostazioni && slotCorrente == 0 && adattaPaginaImpostazioni) adattaPaginaImpostazioni();
 
     // cambio di vista in corso: 0..1
@@ -563,6 +574,7 @@ inline auto Motore::renderPannello() -> bool {
     controllaGpu(dc->EndDraw());
     dc->SetTarget(bersaglio);
     if (tVista < 0) pDirty = false;
+    posizionaPannello(k);
     return true;
 }
 
