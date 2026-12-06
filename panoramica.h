@@ -9,12 +9,23 @@
 #include <windowsx.h>
 #include <vector>
 #include <functional>
+#include <unordered_map>
+#include <algorithm>
+#include <memory>
 
 namespace panoramica {
 
 class Panoramica {
 public:
     std::function<bool(HWND)> idonea;   // finestra d'app normale
+    // Finestre ridotte a icona (#53, interruttore nelle impostazioni): la miniatura di DWM di una ridotta e' vuota, quindi
+    // diventano tessere con l'icona dell'app (pixel BGRA premoltiplicati, letti in un thread) e il titolo; sceglierne una la
+    // ripristina, come il selettore di Windows
+    std::function<bool()> conRidotte;
+    // da dove prendere l'icona di una finestra (thread principale, veloce: dal dock) e lettura dei pixel (in un thread di
+    // lavoro: la shell puo' metterci molto, per esempio con un'icona su un disco di rete; R20261206-121700-S2)
+    std::function<std::wstring(HWND)> sorgenteIcona;
+    std::function<bool(const std::wstring&, std::vector<UINT>&, int&, int&)> leggiIcona;
     bool aperta() const { return inCorso; }
     // va sulla finestra scelta (Alt lasciato dopo Alt+Tab)
     // (sempre chiusa lasciando Alt: col mouse sullo spazio vuoto fra le miniature restava aperta, S8. Niente sotto: nessuna
@@ -43,6 +54,7 @@ public:
         const HWND fg = GetAncestor(GetForegroundWindow(), GA_ROOT);
         for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
             if (h == fg || !IsWindowVisible(h) || (idonea && !idonea(h))) continue;
+            if (IsIconic(h) && conRidotte && !conRidotte()) continue;   // (come la griglia: interruttore spento, R20261206-121700-S3)
             DWORD cl = 0; DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cl, sizeof(cl));
             if (!cl) f.push_back(h);
         }
@@ -65,6 +77,7 @@ public:
     void apri(bool daAltTab = false, int passi = 1) {
         if (inCorso) { chiudendo = true; scelta = nullptr; return; }
         if (!v.fin && !v.crea(L"FluidWin.Panoramica", vetro::procedura<Panoramica>, this, true, 1)) return;
+        diag.clear();
         raccogli();
         if (el.empty()) return;
         v.aggiornaTema();
@@ -83,10 +96,22 @@ public:
             if (it != el.end()) std::rotate(el.begin(), it, it + 1);
         }
         disponi();
+        // le ridotte non hanno un posto sullo schermo: crescono sul posto nella griglia (da 0,6 a 1) mentre compaiono
+        for (auto& e : el) if (e.ridotta) {
+            const float cx = (e.a.left + e.a.right) / 2, cy = (e.a.top + e.a.bottom) / 2, mw = (e.a.right - e.a.left) * 0.3f, mh = (e.a.bottom - e.a.top) * 0.3f;
+            e.da = {(LONG)std::lround(cx - mw), (LONG)std::lround(cy - mh), (LONG)std::lround(cx + mw), (LONG)std::lround(cy + mh)};
+            e.fin = e.da;
+        }
+        // (nel registro: dove sono le ridotte e se hanno l'icona, per le prove)
+        for (const auto& e : el) if (e.ridotta) {
+            const auto it = iconePx.find(e.h);
+            wchar_t b[96]; swprintf(b, 96, L" ridotta[%d,%d,%d,%d icona %d]", (int)e.a.left, (int)e.a.top, (int)e.a.right, (int)e.a.bottom, it != iconePx.end() && !it->second.px.empty());
+            diag += b;
+        }
         // dal basso verso l'alto nell'ordine di sovrapposizione: le miniature registrate dopo stanno sopra
         std::vector<Elemento*> perZ; for (auto& e : el) perZ.push_back(&e);
         std::sort(perZ.begin(), perZ.end(), [](const Elemento* a, const Elemento* b) { return a->z > b->z; });
-        for (Elemento* e : perZ) if (FAILED(DwmRegisterThumbnail(v.fin, e->h, &e->th))) e->th = nullptr;
+        for (Elemento* e : perZ) if (!e->ridotta && FAILED(DwmRegisterThumbnail(v.fin, e->h, &e->th))) e->th = nullptr;
         prima = GetForegroundWindow();
         inCorso = true; chiudendo = false; giaDavanti = false; disattivata = false; scelta = nullptr; sopra = -1; k = 0;
         altTab = daAltTab; ordZ.clear(); GetCursorPos(&mouseInizio);
@@ -100,14 +125,14 @@ public:
             if (it != ordZ.end()) std::rotate(it, it + 1, ordZ.end());
             const int n = (int)ordZ.size();
             sopra = ordZ[(((passi - 1) % n) + n) % n];
-            diag = L"ordine:"; for (int i : ordZ) { wchar_t c[48] = L""; GetClassNameW(el[i].h, c, 48); diag += L" "; diag += c; }
+            diag += L" ordine:"; for (int i : ordZ) { wchar_t c[48] = L""; GetClassNameW(el[i].h, c, 48); diag += L" "; diag += c; }
             diag += L" partenza " + std::to_wstring(sopra);
         }
         v.alfa(1);
         SetForegroundWindow(v.fin);
         ciclo();
         for (auto& e : el) if (e.th) DwmUnregisterThumbnail(e.th);
-        el.clear();
+        svuota();
         ShowWindow(v.fin, SW_HIDE);
         v.sgonfia();   // (tutto lo schermo: la superficie si riduce finche' resta nascosta)
         inCorso = false;
@@ -129,6 +154,16 @@ public:
         r = 0;
         switch (m) {
             case WM_PAINT: disegna(); return true;
+            case WM_ICONA_LETTA: {   // pixel dell'icona di una ridotta, dal thread di lettura
+                std::unique_ptr<IconaLetta> ris((IconaLetta*)l);
+                const auto it = iconePx.find(ris->h);
+                // (solo se la voce aspetta ancora quella lettura: finestra sparita o HWND riusato da un altro processo, no)
+                if (it != iconePx.end() && it->second.pid == ris->pid && it->second.px.empty()) {
+                    it->second = std::move(ris->p);
+                    if (inCorso) disegna();
+                }
+                return true;
+            }
             case WM_MOUSEMOVE: {
                 // aperta con Alt+Tab: il mouse sceglie solo quando si muove davvero (comparendo sotto il cursore fermo
                 // la finestra riceve comunque un movimento, e la scelta saltava sulla miniatura li' sotto)
@@ -170,6 +205,9 @@ private:
     struct Elemento {
         HWND h = nullptr;
         HTHUMBNAIL th = nullptr;
+        bool ridotta = false;            // ridotta a icona: tessera con l'icona dell'app (#53)
+        ID2D1Bitmap* icona = nullptr;    // la sua icona, fatta col render target di adesso (giroIcona)
+        unsigned giroIcona = 0;
         RECT da{};          // dov'e' la finestra (parte visibile, coordinate della panoramica)
         RECT fin{};         // rettangolo intero della finestra (la miniatura lo comprende tutto)
         D2D1_RECT_F a{};    // dove va nella griglia (parte visibile)
@@ -192,25 +230,88 @@ private:
     bool disattivata = false;      // chiusa perche' un'altra app e' diventata attiva (il primo piano resta a lei)
     float fDpi = 0;                // scala con cui e' stato fatto fTitolo
 
-    void raccogli() {
+    // icone delle ridotte gia' lette (pixel), per finestra: alla prossima apertura non si rileggono dalla shell
+    struct Px { std::vector<UINT> px; int w = 0, h = 0; DWORD pid = 0; };   // (pid: un HWND riusato da un'altra app non ne prende l'icona)
+    std::unordered_map<HWND, Px> iconePx;
+    static constexpr UINT WM_ICONA_LETTA = WM_APP + 31;   // lParam: IconaLetta* (di chi la riceve)
+    struct IconaLetta { HWND h; DWORD pid; Px p; };
+    struct LetturaIcone {
+        HWND dest;   // la finestra della panoramica (resta fino all'uscita, nascosta)
+        std::function<bool(const std::wstring&, std::vector<UINT>&, int&, int&)> leggi;   // copia: il thread non tocca la panoramica
+        struct Voce { HWND h; DWORD pid; std::wstring src; };
+        std::vector<Voce> voci;
+    };
+    static DWORD WINAPI leggiIconeThread(LPVOID x) {
+        std::unique_ptr<LetturaIcone> l((LetturaIcone*)x);
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        for (const auto& v : l->voci) {
+            auto* r = new IconaLetta{v.h, v.pid, {}};
+            r->p.pid = v.pid;
+            if (!v.src.empty()) l->leggi(v.src, r->p.px, r->p.w, r->p.h);
+            if (!PostMessageW(l->dest, WM_ICONA_LETTA, 0, (LPARAM)r)) delete r;
+        }
+        if (SUCCEEDED(co)) CoUninitialize();
+        return 0;
+    }
+
+    void svuota() {
+        for (auto& e : el) if (e.icona) e.icona->Release();
         el.clear();
+    }
+
+    void raccogli() {
+        svuota();
         const RECT mon = vetro::areaPrincipale();
+        const bool ridotte = conRidotte && conRidotte();
         for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
-            if (!IsWindowVisible(h) || IsIconic(h) || (idonea && !idonea(h))) continue;
+            if (!IsWindowVisible(h) || (idonea && !idonea(h))) continue;
+            const bool rid = IsIconic(h);
+            if (rid && !ridotte) continue;
+            // (anche le ridotte di un altro desktop virtuale sono "cloaked": restano fuori come le altre)
             DWORD cl = 0; DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cl, sizeof(cl));
             if (cl) continue;
             Elemento e; e.h = h; e.z = (int)el.size();
-            GetWindowRect(h, &e.fin);
-            RECT vis{}; if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = e.fin;
-            RECT x{}; if (!IntersectRect(&x, &vis, &mon)) continue;   // solo lo schermo principale
-            if (vis.right - vis.left < 60 || vis.bottom - vis.top < 40) continue;
-            e.da = {vis.left - mon.left, vis.top - mon.top, vis.right - mon.left, vis.bottom - mon.top};
-            OffsetRect(&e.fin, -mon.left, -mon.top);
+            if (rid) {
+                // misura della tessera: quella normale della finestra, fra 320x200 e meta' schermo (il posto lo da'
+                // la griglia, vedi apri). Lo schermo non conta: una ridotta non e' su nessuno
+                WINDOWPLACEMENT wp{}; wp.length = sizeof(wp);
+                const RECT n = GetWindowPlacement(h, &wp) ? wp.rcNormalPosition : RECT{0, 0, 800, 600};
+                const LONG mw = std::max(320L, (mon.right - mon.left) / 2), mh = std::max(200L, (mon.bottom - mon.top) / 2);
+                e.da = {0, 0, std::clamp(n.right - n.left, 320L, mw), std::clamp(n.bottom - n.top, 200L, mh)};
+                e.fin = e.da; e.ridotta = true;
+            } else {
+                GetWindowRect(h, &e.fin);
+                RECT vis{}; if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = e.fin;
+                RECT x{}; if (!IntersectRect(&x, &vis, &mon)) continue;   // solo lo schermo principale
+                if (vis.right - vis.left < 60 || vis.bottom - vis.top < 40) continue;
+                e.da = {vis.left - mon.left, vis.top - mon.top, vis.right - mon.left, vis.bottom - mon.top};
+                OffsetRect(&e.fin, -mon.left, -mon.top);
+            }
             wchar_t t[256] = L""; GetWindowTextW(h, t, 256); e.titolo = t;
             el.push_back(e);
         }
-        // ordine di lettura (dall'alto a sinistra), come le finestre stavano sullo schermo: meno incroci
+        // icone delle ridotte: dalla memoria o dalla shell (una volta per finestra); quelle di finestre sparite si tolgono
+        auto pidDi = [](HWND h) { DWORD p = 0; GetWindowThreadProcessId(h, &p); return p; };
+        for (auto it = iconePx.begin(); it != iconePx.end();) it = (it->second.pid && pidDi(it->first) == it->second.pid) ? std::next(it) : iconePx.erase(it);
+        // le mancanti si leggono in un thread (una lettura per finestra alla volta: la voce vuota fa da segno); i pixel
+        // arrivano con WM_ICONA_LETTA e la tessera si ridisegna. Fino ad allora la tessera e' senza icona
+        if (sorgenteIcona && leggiIcona && v.fin) {
+            auto* lav = new LetturaIcone{v.fin, leggiIcona, {}};
+            for (const auto& e : el) {
+                if (!e.ridotta || iconePx.count(e.h)) continue;
+                Px p; p.pid = pidDi(e.h);
+                lav->voci.push_back({e.h, p.pid, sorgenteIcona(e.h)});
+                iconePx[e.h] = std::move(p);
+            }
+            if (lav->voci.empty()) delete lav;
+            else if (const HANDLE t = CreateThread(nullptr, 0, leggiIconeThread, lav, 0, nullptr)) CloseHandle(t);
+            else { for (const auto& x : lav->voci) iconePx.erase(x.h); delete lav; }
+        }
+        // ordine di lettura (dall'alto a sinistra), come le finestre stavano sullo schermo: meno incroci. Le ridotte in
+        // fondo, nell'ordine di sovrapposizione
         std::stable_sort(el.begin(), el.end(), [](const Elemento& a, const Elemento& b) {
+            if (a.ridotta != b.ridotta) return !a.ridotta;
+            if (a.ridotta) return false;
             const int ra = (a.da.top + a.da.bottom) / 2 / 300, rb = (b.da.top + b.da.bottom) / 2 / 300;
             return ra != rb ? ra < rb : a.da.left < b.da.left;
         });
@@ -283,6 +384,27 @@ private:
         // velo scuro sopra lo sfondo sfocato, che si scurisce mentre le finestre si dispongono
         v.pen->SetColor(D2D1::ColorF(0, 0, 0, (float)(0.30 * vetro::uscita(k))));
         v.rt->FillRectangle({0, 0, (float)v.W, (float)v.H}, v.pen);
+        // le ridotte (#53): tessera di vetro scuro con l'icona dell'app al centro, che compare insieme alla griglia
+        for (auto& e : el) {
+            if (!e.ridotta) continue;
+            const auto r = attuale(e, k);
+            const float a = (float)std::clamp(k, 0.0, 1.0), rr = std::max(8.0f, (float)raggio::vetro());
+            v.pen->SetColor(D2D1::ColorF(0.11f, 0.11f, 0.13f, 0.82f * a));
+            v.rt->FillRoundedRectangle({r, rr, rr}, v.pen);
+            v.pen->SetColor(D2D1::ColorF(1, 1, 1, 0.14f * a));
+            v.rt->DrawRoundedRectangle({r, rr, rr}, v.pen, 1 * d);
+            if (e.icona && e.giroIcona != v.giroRt) { e.icona->Release(); e.icona = nullptr; }   // target rifatto
+            if (!e.icona) {
+                const auto it = iconePx.find(e.h);
+                if (it != iconePx.end() && !it->second.px.empty() &&
+                    SUCCEEDED(v.rt->CreateBitmap(D2D1::SizeU(it->second.w, it->second.h), it->second.px.data(), it->second.w * 4,
+                        D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &e.icona))) e.giroIcona = v.giroRt;
+                else e.icona = nullptr;
+            }
+            const float lato = std::min({96 * d, (r.right - r.left) * 0.4f, (r.bottom - r.top) * 0.4f});
+            const float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+            if (e.icona) v.rt->DrawBitmap(e.icona, {cx - lato / 2, cy - lato / 2, cx + lato / 2, cy + lato / 2}, a);
+        }
         if (sopra >= 0 && sopra < (int)el.size() && k > 0.5) {
             const auto r = attuale(el[sopra], k);
             const float rr = std::max(8.0f, raggio::vetro() * (float)((r.right - r.left) / std::max(1L, el[sopra].da.right - el[sopra].da.left))) + 4 * d;

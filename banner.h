@@ -209,8 +209,14 @@ public:
             if (attivo && !coda.empty()) entra();
         }
     }
+    // clic sulla notifica: la finestra gia' aperta dell'app, se c'e' (dal dock, #54), altrimenti l'app dal suo AUMID
+    std::function<bool(const std::wstring&, const std::wstring&)> apriApp;
+    void apriAppDi(const notifiche::Notifica& n) {
+        if (apriApp) apriApp(n.aumid, n.app);
+        else if (!n.aumid.empty()) ShellExecuteW(nullptr, L"open", (L"shell:AppsFolder\\" + n.aumid).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
     void apriAttuale() {
-        if (!attuale.aumid.empty()) ShellExecuteW(nullptr, L"open", (L"shell:AppsFolder\\" + attuale.aumid).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        apriAppDi(attuale);
         lettore.rimuovi(attuale.id);
     }
     void togliAttuale() { lettore.rimuovi(attuale.id); }
@@ -276,7 +282,7 @@ public:
                 if (stato == 0) return true;
                 if (sullaX(GET_X_LPARAM(l), GET_Y_LPARAM(l))) lettore.rimuovi(attuale.id);
                 else {
-                    if (!attuale.aumid.empty()) ShellExecuteW(nullptr, L"open", (L"shell:AppsFolder\\" + attuale.aumid).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    apriAppDi(attuale);
                     lettore.rimuovi(attuale.id);
                 }
                 esci();

@@ -4669,6 +4669,15 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_APP + 62: if (gLog && gDockOk) { gDock.impostaNotch(w != 0); logf("prova: notch %s", w ? "acceso" : "spento"); } return 0;
         case WM_APP + 64: if (gLog && gDockOk) { const std::wstring a = gDock.ilNotch().musicaOra().aumid; logf("prova: clic sulla musica (%ls)", a.c_str()); gDock.apriAppMusica(a); } return 0;
         case WM_APP + 63: if (gLog) { comodita::nonDisturbare(w ? comodita::SEMPRE : 0); comodita::tieniSveglio(l ? comodita::SEMPRE : 0); logf("prova: non disturbare %d, tieni sveglio %d", (int)(w != 0), (int)(l != 0)); } return 0;
+        case WM_APP + 75: if (gLog && gDockOk) gDock.scriviIcone(); return 0;   // prova: dove sono le icone del dock
+        case WM_APP + 76:   // prova del clic su una notifica (#54): w = atomo globale con "aumid|nome dell'app"
+            if (gLog && gDockOk && w) {
+                wchar_t b[256] = L""; GlobalGetAtomNameW((ATOM)w, b, 256); GlobalDeleteAtom((ATOM)w);
+                const std::wstring s = b; const size_t p = s.find(L'|');
+                const bool ok = gDock.apriAppNotifica(s.substr(0, p), p == std::wstring::npos ? L"" : s.substr(p + 1));
+                logf("prova: clic su una notifica di %ls: %d", b, (int)ok);
+            }
+            return 0;
 #ifdef FLUIDWIN_D3D_DEBUG
         // (solo build di debug) oggetti vivi della device D3D11 condivisa: riassunto nel registro, elenco in %TEMP%\fluidwin_d3d_<w>.txt
         case WM_APP + 71: {
@@ -4729,6 +4738,7 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (gRicerca.aperta()) gRicerca.chiudi(false);
             logf("panoramica");
             gPanoramica.apri(w == 1);   // ha un suo ciclo dei messaggi finche' resta aperta (w = 1: da Alt+Tab)
+            logf("panoramica chiusa:%ls", gPanoramica.diag.c_str());
             return 0;
         case WM_RICERCA: logf("ricerca"); gRicerca.apri(); return 0;
         case WM_IMPOSTAZIONI: apriImpostazioni(w == 1); return 0;   // (w = 1: come da un menu, dal punto del mouse)
@@ -5328,6 +5338,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     gOsdOk = gOsd.inizializza();
     logf("indicatore del volume: %d (errore %lu), thread principale %lu", (int)gOsdOk, gOsdOk ? 0 : GetLastError(), GetCurrentThreadId());
     gPanoramica.idonea = finestraApp;
+    gPanoramica.conRidotte = [] { return impostazioni::valori().ridotteAltTab; };
+    gPanoramica.sorgenteIcona = [](HWND h) { return gDockOk ? gDock.iconaDiFinestra(h) : std::wstring(); };
+    gPanoramica.leggiIcona = [](const std::wstring& s, std::vector<UINT>& px, int& w, int& hh) { return banner::iconaDa(s, px, w, hh); };   // (nel thread di lettura)
     gRicerca.elencoApp = []() { return gDockOk ? gDock.elencoApp() : std::vector<std::pair<std::wstring, std::wstring>>{}; };
     gRicerca.apriImpostazioni = [] { apriImpostazioni(false); };   // (dalla ricerca: crescono dal centro dello schermo)
     gRicerca.conOnda = []() { return gMovimento && impostazioni::valori().onda; };
@@ -5344,6 +5357,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     gBanner.registro = [](const char* s) { if (gLog) logf("%s", s); };
     gBanner.notchOccupato = []() { return gDockOk && gDock.ilNotch().notificaInCorso(); };
     gBanner.exeApp = [](const std::wstring& a, const std::wstring& n) { return gDockOk ? gDock.exeDiApp(a, n) : std::wstring(); };
+    gBanner.apriApp = [](const std::wstring& a, const std::wstring& n) {
+        if (gDockOk) return gDock.apriAppNotifica(a, n);
+        return !a.empty() && (INT_PTR)ShellExecuteW(nullptr, L"open", (L"shell:AppsFolder\\" + a).c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
+    };
     gBanner.conteggi = [](const std::unordered_map<std::wstring, int>& c) { if (gDockOk) gDock.numeriNotificheNuovi(c); };
     giochiNoti();   // (nel registro: quanti giochi conosce)
     // batteria e cuffie Bluetooth: un avviso nel notch

@@ -1003,6 +1003,16 @@ public:
         dirty = true;
     }
     bool filtraSfondoDock() const { return vetroComposto; }
+    // da dove prendere l'icona dell'app di una finestra (panoramica, #53): quella della sua icona nel dock (collegamento,
+    // app di pacchetto o exe), altrimenti l'exe del processo
+    std::wstring iconaDiFinestra(HWND h) const {
+        for (const auto& v : voci) {
+            if (v.uscente || std::find(v.finestre.begin(), v.finestre.end(), h) == v.finestre.end()) continue;
+            if (!v.avvio.empty() && v.avvio[0] != L'*') return v.avvio;
+            if (!v.exe.empty()) return v.exe;
+        }
+        return exeProcesso(h);
+    }
     // eseguibile di un'app che il dock conosce (per AppUserModelID o per nome): l'icona vera delle sue notifiche
     std::wstring exeDiApp(const std::wstring& aumid, const std::wstring& nome) const {
         for (const auto& v : voci) {
@@ -1054,6 +1064,17 @@ private:
     std::vector<Lancio> lanci;
     void segnaLancio(const Voce& v) { lanci.push_back({chiave(v), v.exe, v.aumid, adesso(), v.sqPrima, v.sqDopo}); }
 
+public:
+    // per le prove (solo con --log): nome, exe, finestre e rettangolo a schermo di ogni icona
+    void scriviIcone() {
+        if (!registro) return;
+        for (size_t i = 0; i < voci.size(); i++) {
+            RECT r{}; if (voci[i].uscente || !rettIcona(i, r)) continue;
+            char t[400]; snprintf(t, sizeof t, "prova: icona %zu %ls [%ls] finestre %zu a %ld,%ld,%ld,%ld", i, voci[i].nome.c_str(), voci[i].exe.c_str(), voci[i].finestre.size(), r.left, r.top, r.right, r.bottom);
+            scrivi(t);
+        }
+    }
+private:
     // icona i del dock a riposo (senza ingrandimento), in coordinate schermo: cosi' il bersaglio del genio non si
     // muove durante l'animazione. Dock nascosto: risale per qualche istante, il tempo che la finestra entri o esca
     bool rettIcona(size_t i, RECT& out) {
@@ -3878,55 +3899,141 @@ private:
         const RECT r = aSchermo(v.rett);   // (sul lato del dock)
         pilaDownload.apri(r, cartellaDownload(), v.nome, lato);
     }
-    // trascinamento di file sul dock: sul cestino si spostano nel Cestino di Windows (come trascinarli sull'icona del desktop)
+    // percorsi dei file trascinati, tutti interi, di qualsiasi lunghezza: uno non letto per intero annulla tutto (vuoto).
+    // Prima un buffer fisso poteva troncare un nome lungo o saltarlo, e il Cestino riceveva una lista diversa da quella
+    // trascinata (R20261121-001416-S2). DragQueryFile vuole l'handle del blocco, non il puntatore di GlobalLock: con
+    // memoria mobile i due sono diversi e non si trovava nessun file (audit FW-AUDIT-016)
+    static std::vector<std::wstring> percorsiTrascinati(IDataObject* o) {
+        std::vector<std::wstring> r;
+        FORMATETC f = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL}; STGMEDIUM m{};
+        if (!o || FAILED(o->GetData(&f, &m))) return r;
+        if (const HDROP hd = (HDROP)m.hGlobal) {
+            const UINT n = DragQueryFileW(hd, 0xFFFFFFFF, nullptr, 0);
+            for (UINT i = 0; i < n; i++) {
+                const UINT len = DragQueryFileW(hd, i, nullptr, 0);
+                std::wstring p(len + 1, L'\0');
+                if (!len || DragQueryFileW(hd, i, p.data(), len + 1) != len) { r.clear(); break; }
+                p.resize(len);
+                r.push_back(std::move(p));
+            }
+        }
+        ReleaseStgMedium(&m);
+        return r;
+    }
+    // trascinamento fermo su un'app (#55): la sua finestra piu' in alto davanti (ripristinata se ridotta), come la barra
+    void davantiPerTrascinamento(int i) {
+        const Voce& v = voci[i];
+        for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT))
+            if (std::find(v.finestre.begin(), v.finestre.end(), h) != v.finestre.end()) {
+                if (registro) scrivi("trascinamento fermo su un'app del dock: la sua finestra davanti");
+                portaDavanti(h);
+                return;
+            }
+    }
+    // file lasciati su un'app del dock (#55): si aprono con lei. Collegamento o exe: i file come argomenti, dopo quelli
+    // della voce (come "Apri con"); app di pacchetto: ActivateForFile, che aspetta l'app (fino a secondi), quindi in un
+    // thread. Se l'app e' gia' aperta di solito il nuovo processo passa i file a quello che c'e'
+    void apriFileCon(int i, const std::vector<std::wstring>& f) {
+        Voce& v = voci[i];
+        const std::wstring cosa = daAprire(v);
+        if (v.finestre.empty()) { segnaLancio(v); v.rimbalzoT0 = ultimoT; appDaAggiornare = true; }   // rimbalza come al clic
+        // Windows lascia il primo piano solo a chi ha mandato l'ultimo input, e il rilascio del trascinamento era della
+        // sorgente: un tasto senza effetti (0xE8, come panoramica::portaDavanti) da' a FluidWin il permesso di passarlo
+        INPUT in[2]{};
+        in[0].type = in[1].type = INPUT_KEYBOARD;
+        in[0].ki.wVk = in[1].ki.wVk = 0xE8; in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(2, in, sizeof(INPUT));
+        char t[200];
+        if (cosa.rfind(L"shell:AppsFolder\\", 0) == 0) {
+            struct Lavoro { std::wstring aumid; std::vector<std::wstring> f; };
+            auto* l = new Lavoro{cosa.substr(17), f};
+            const HANDLE th = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+                std::unique_ptr<Lavoro> l((Lavoro*)p);
+                if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 0;
+                std::vector<PIDLIST_ABSOLUTE> id;
+                for (const auto& x : l->f) { PIDLIST_ABSOLUTE q = nullptr; if (SUCCEEDED(SHParseDisplayName(x.c_str(), nullptr, &q, 0, nullptr)) && q) id.push_back(q); }
+                IShellItemArray* arr = nullptr; IApplicationActivationManager* m = nullptr;
+                if (!id.empty() && SUCCEEDED(SHCreateShellItemArrayFromIDLists((UINT)id.size(), (PCIDLIST_ABSOLUTE_ARRAY)id.data(), &arr)) &&
+                    SUCCEEDED(CoCreateInstance(CLSID_ApplicationActivationManager, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&m)))) {
+                    DWORD pid = 0; m->ActivateForFile(l->aumid.c_str(), arr, L"open", &pid);
+                }
+                if (m) m->Release();
+                if (arr) arr->Release();
+                for (auto q : id) CoTaskMemFree(q);
+                CoUninitialize();
+                return 0;
+            }, l, 0, nullptr);
+            if (th) CloseHandle(th); else delete l;
+            if (registro) { snprintf(t, sizeof t, "file trascinati su un'app del dock (%d): app di pacchetto, ActivateForFile%s", (int)f.size(), th ? "" : " non partito"); scrivi(t); }
+            return;
+        }
+        std::wstring arg = argomentiDaAprire(v) ? argomentiDaAprire(v) : L"";
+        for (const auto& p : f) {
+            if (!arg.empty()) arg += L' ';
+            // (una barra in fondo, "C:\", toglierebbe valore alla virgoletta di chiusura: si raddoppia)
+            arg += L'"'; arg += p; if (!p.empty() && p.back() == L'\\') arg += L'\\'; arg += L'"';
+        }
+        const std::wstring cartella = cartellaDaAprire(v), file = percorsoVero(cosa);
+        SHELLEXECUTEINFOW se{}; se.cbSize = sizeof(se);
+        se.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+        se.lpVerb = L"open"; se.lpFile = file.c_str(); se.lpParameters = arg.c_str();
+        se.lpDirectory = cartella.empty() ? nullptr : cartella.c_str(); se.nShow = SW_SHOWNORMAL;
+        const BOOL ok = ShellExecuteExW(&se);
+        if (ok && se.hProcess) { AllowSetForegroundWindow(GetProcessId(se.hProcess)); CloseHandle(se.hProcess); }
+        if (registro) { snprintf(t, sizeof t, "file trascinati su un'app del dock (%d): %s (errore %lu)", (int)f.size(), ok ? "aperti" : "non aperti", ok ? 0UL : GetLastError()); scrivi(t); }
+    }
+    // file trascinati sul dock:
+    // - sul cestino si spostano nel Cestino di Windows (come trascinarli sull'icona del desktop);
+    // - su un'app (#55), come la barra di Windows: fermi 0,7 s sull'icona, la sua finestra viene davanti (e il file si
+    //   lascia li'); lasciati sull'icona, si aprono con quell'app (vedi apriFileCon)
     struct Bersaglio : IDropTarget {
         Motore* d = nullptr; bool file = false;
+        int candidata = -1; ULONGLONG tSopra = 0; bool attivata = false;   // icona sotto il trascinamento, da quando
         HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r, void** p) override { if (r == IID_IUnknown || r == IID_IDropTarget) { *p = this; return S_OK; } *p = nullptr; return E_NOINTERFACE; }
         ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
         ULONG STDMETHODCALLTYPE Release() override { return 1; }
         HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* o, DWORD, POINTL pt, DWORD* e) override {
             FORMATETC f = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
             file = o && o->QueryGetData(&f) == S_OK;
+            candidata = -1;
             return DragOver(0, pt, e);
         }
+        bool app(int i) const { return i >= 0 && i < (int)d->voci.size() && !d->voci[i].uscente && !d->voci[i].avvio.empty() && d->voci[i].avvio[0] != L'*'; }
         HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD* e) override {
             float x = 0, y = 0; d->logicoSchermo({pt.x, pt.y}, x, y);
             d->mouseDentro = true; d->mouseSulDock = true; d->mouseX = x; d->mouseY = y;   // la lente segue il trascinamento
             const int i = d->iconaInPunto(x, y);
+            // fermi su un'app con finestre: la sua finestra davanti, una volta (OLE chiama DragOver anche a mouse fermo)
+            const ULONGLONG t = GetTickCount64();
+            if (i != candidata) { candidata = i; tSopra = t; attivata = false; }
+            else if (!attivata && app(i) && !d->voci[i].finestre.empty() && t - tSopra >= 700) { attivata = true; d->davantiPerTrascinamento(i); }
             const int s = (file && i >= 0 && d->voci[i].avvio == AVVIO_CESTINO) ? i : -1;
             // (solo se la sorgente permette lo spostamento: *e porta gli effetti che consente)
             const int c = (*e & DROPEFFECT_MOVE) ? s : -1;
             if (c != d->dropSopra) d->dropSopra = c;
             d->dirty = true;
-            *e = c >= 0 ? DROPEFFECT_MOVE : DROPEFFECT_NONE;   // (aspetto del cursore: "sposta" nel Cestino)
+            // su un'app: "copia" (o "collegamento"), mai "sposta": con MOVE Esplora file cancellerebbe gli originali
+            if (c >= 0) *e = DROPEFFECT_MOVE;   // (aspetto del cursore: "sposta" nel Cestino)
+            else if (file && app(i)) *e = (*e & DROPEFFECT_COPY) ? DROPEFFECT_COPY : (*e & DROPEFFECT_LINK) ? DROPEFFECT_LINK : DROPEFFECT_NONE;
+            else *e = DROPEFFECT_NONE;
             return S_OK;
         }
-        HRESULT STDMETHODCALLTYPE DragLeave() override { d->dropSopra = -1; d->mouseDentro = false; d->mouseSulDock = false; d->sopra = -1; d->dirty = true; return S_OK; }
+        HRESULT STDMETHODCALLTYPE DragLeave() override { candidata = -1; d->dropSopra = -1; d->mouseDentro = false; d->mouseSulDock = false; d->sopra = -1; d->dirty = true; return S_OK; }
         HRESULT STDMETHODCALLTYPE Drop(IDataObject* o, DWORD k, POINTL pt, DWORD* e) override {
             DragOver(k, pt, e);
             const bool cestino = d->dropSopra >= 0;
+            const int a = (!cestino && *e != DROPEFFECT_NONE && app(candidata)) ? candidata : -1;
             DragLeave();
-            if (!cestino || !o) { *e = DROPEFFECT_NONE; return S_OK; }
-            FORMATETC f = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL}; STGMEDIUM m{};
-            if (FAILED(o->GetData(&f, &m))) { *e = DROPEFFECT_NONE; return S_OK; }
-            std::wstring lista;   // percorsi separati da \0, con \0\0 in fondo (come vuole SHFileOperation)
-            // DragQueryFile vuole l'handle del blocco, non il puntatore di GlobalLock: con memoria mobile i due sono
-            // diversi e non si trovava nessun file (audit FW-AUDIT-016)
-            // Ogni percorso intero, di qualsiasi lunghezza: uno non letto per intero annulla tutto. Prima un buffer fisso
-            // poteva troncare un nome lungo o saltarlo, e il Cestino riceveva una lista diversa da quella trascinata
-            // (R20261121-001416-S2)
-            if (const HDROP hd = (HDROP)m.hGlobal) {
-                const UINT n = DragQueryFileW(hd, 0xFFFFFFFF, nullptr, 0);
-                for (UINT i = 0; i < n; i++) {
-                    const UINT len = DragQueryFileW(hd, i, nullptr, 0);
-                    std::wstring p(len + 1, L'\0');
-                    if (!len || DragQueryFileW(hd, i, p.data(), len + 1) != len) { lista.clear(); break; }
-                    p.resize(len);
-                    lista += p; lista.push_back(L'\0');
-                }
+            if ((!cestino && a < 0) || !o) { *e = DROPEFFECT_NONE; return S_OK; }
+            const std::vector<std::wstring> f = percorsiTrascinati(o);
+            if (f.empty()) { *e = DROPEFFECT_NONE; return S_OK; }
+            if (a >= 0) {
+                d->apriFileCon(a, f);
+                // (copia o collegamento, da DragOver: la sorgente non fa niente, i file restano dove sono)
+                return S_OK;
             }
-            ReleaseStgMedium(&m);
-            if (lista.empty()) { *e = DROPEFFECT_NONE; return S_OK; }
+            std::wstring lista;   // percorsi separati da \0, con \0\0 in fondo (come vuole SHFileOperation)
+            for (const auto& p : f) { lista += p; lista.push_back(L'\0'); }
             lista.push_back(L'\0');
             if (d->registro) d->scrivi("file trascinati sul cestino: nel Cestino di Windows");
             // nel Cestino (FOF_ALLOWUNDO: si possono ripristinare), in un thread a parte per non fermare il dock
@@ -4855,41 +4962,9 @@ public:
 
     void apriAppMusica(const std::wstring& aumidMusica) {
         if (aumidMusica.empty()) return;
+        if (portaDavantiApp(aumidMusica, L"", "musica")) return;
         const std::wstring a = minuscolo(aumidMusica);
-        std::wstring aSenzaExe = a;
-        if (aSenzaExe.size() > 4 && aSenzaExe.compare(aSenzaExe.size() - 4, 4, L".exe") == 0) aSenzaExe.resize(aSenzaExe.size() - 4);
-        auto nomeFile = [](const std::wstring& exe) { const size_t s = exe.find_last_of(L"\\/"); return s == std::wstring::npos ? exe : exe.substr(s + 1); };
-        auto corrisponde = [&](const std::wstring& aumidFin, const std::wstring& exe) {
-            if (!aumidFin.empty() && minuscolo(aumidFin) == a) return true;
-            if (exe.empty()) return false;
-            std::wstring n = nomeFile(exe);   // (exe gia' minuscolo)
-            if (n == a) return true;
-            if (n.size() > 4) n.resize(n.size() - 4);
-            return n == aSenzaExe;
-        };
-        // 1) le icone del dock con finestre
-        for (Voce& v : voci) {
-            if (v.uscente || v.finestre.empty() || !corrisponde(v.aumid, v.exe)) continue;
-            HWND scelta = nullptr;
-            for (HWND h = GetTopWindow(nullptr); h && !scelta; h = GetWindow(h, GW_HWNDNEXT))
-                if (std::find(v.finestre.begin(), v.finestre.end(), h) != v.finestre.end()) scelta = h;
-            // nessuna delle sue finestre esiste ancora (chiusa appena prima del clic, l'evento non e' ancora arrivato):
-            // si passa alle altre strade invece di chiamare un HWND scaduto (R20261121-140048-S8)
-            if (!scelta) continue;
-            if (registro) scrivi("musica: clic, app nel dock in primo piano");
-            portaDavanti(scelta);
-            return;
-        }
-        // 2) le finestre aperte (anche di app nascoste dal dock), dalla piu' in alto
-        for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
-            if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) || GetWindowTextLengthW(h) == 0) continue;
-            BOOL nascosta = FALSE; DwmGetWindowAttribute(h, DWMWA_CLOAKED, &nascosta, sizeof(nascosta));
-            if (nascosta && !IsIconic(h)) continue;
-            if (!corrisponde(aumidFinestra(h), exeProcesso(h))) continue;
-            if (registro) scrivi("musica: clic, finestra aperta in primo piano");
-            portaDavanti(h);
-            return;
-        }
+        auto corrisponde = [&](const std::wstring& aumidFin, const std::wstring& exe) { return appCorrisponde(a, aumidFin, exe); };
         // 3) nessuna finestra: icona fissata, app di pacchetto, o l'exe del processo che suona (le app che vivono
         // nell'area di notifica, come Spotify, al secondo avvio mostrano la finestra di quello gia' aperto)
         for (int i = 0; i < (int)voci.size(); i++)
@@ -4908,7 +4983,89 @@ public:
             ShellExecuteW(nullptr, L"open", vero.c_str(), nullptr, dir.empty() ? nullptr : dir.c_str(), SW_SHOWNORMAL);
         } else if (registro) scrivi("musica: clic, app che suona non trovata");
     }
+
+    // Clic su una notifica (notch, banner, centro notifiche; #54): se l'app ha gia' una finestra si porta davanti
+    // quella. Prima si apriva sempre shell:AppsFolder\<AUMID>, e per Chrome (notifiche di Telegram Web) era una finestra
+    // nuova: UserNotificationListener non da' il contenuto di attivazione della notifica, quindi la scheda giusta non
+    // la puo' aprire nessuno da fuori; davanti va la finestra dell'app, come per la musica. Senza finestre: l'AUMID,
+    // come prima. true se si e' aperto qualcosa
+    bool apriAppNotifica(const std::wstring& aumid, const std::wstring& nome) {
+        if (portaDavantiApp(aumid, nome, "notifica")) return true;
+        if (registro) { char t[300]; snprintf(t, sizeof t, "notifica: clic, nessuna finestra di %ls (%ls): app aperta dal suo AUMID", nome.c_str(), aumid.c_str()); scrivi(t); }
+        return !aumid.empty() && (INT_PTR)ShellExecuteW(nullptr, L"open", (L"shell:AppsFolder\\" + aumid).c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
+    }
 private:
+    // l'app con questo AppUserModelID (minuscolo) e' quella della finestra (suo AUMID o nome dell'exe)? Windows indica
+    // le app con l'AUMID vero (app di pacchetto e chi lo dichiara), il nome dell'exe ("Spotify.exe") o un nome breve
+    // ("Chrome", "MSEdge")
+    // percorso (minuscolo) dell'exe in un AUMID a percorso: "{GUID cartella nota}\resto" con la cartella risolta, o il
+    // percorso com'e'; vuoto se la cartella non si risolve
+    static std::wstring percorsoDaAumid(const std::wstring& a) {
+        if (a.empty() || a[0] != L'{') return a;
+        const size_t c = a.find(L'}');
+        if (c == std::wstring::npos) return L"";
+        GUID g{};
+        if (FAILED(CLSIDFromString(a.substr(0, c + 1).c_str(), &g))) return L"";
+        PWSTR p = nullptr;
+        if (FAILED(SHGetKnownFolderPath(g, KF_FLAG_DONT_VERIFY, nullptr, &p)) || !p) { CoTaskMemFree(p); return L""; }
+        std::wstring r = minuscolo(std::wstring(p) + a.substr(c + 1));
+        CoTaskMemFree(p);
+        return r;
+    }
+    static bool appCorrisponde(const std::wstring& a, const std::wstring& aumidFin, const std::wstring& exe) {
+        if (a.empty()) return false;
+        if (!aumidFin.empty() && minuscolo(aumidFin) == a) return true;
+        if (exe.empty()) return false;
+        const size_t s = exe.find_last_of(L"\\/");
+        std::wstring n = s == std::wstring::npos ? exe : exe.substr(s + 1);   // (exe gia' minuscolo)
+        if (n == a) return true;
+        // le app desktop senza AUMID registrato mandano notifiche col percorso dell'exe ("{GUID cartella}\...\x.exe" o
+        // "c:\...\x.exe"): vale solo il percorso intero. Col solo nome del file due app diverse con lo stesso exe
+        // (c:\a\client.exe e c:\b\client.exe) si scambiavano (R20261206-121700-S1)
+        if (a.size() > 4 && a.compare(a.size() - 4, 4, L".exe") == 0 && a.find(L'\\') != std::wstring::npos) return percorsoDaAumid(a) == exe;
+        if (n.size() > 4) n.resize(n.size() - 4);
+        std::wstring aSenzaExe = a;
+        if (aSenzaExe.size() > 4 && aSenzaExe.compare(aSenzaExe.size() - 4, 4, L".exe") == 0) aSenzaExe.resize(aSenzaExe.size() - 4);
+        return n == aSenzaExe;
+    }
+    // porta davanti una finestra gia' aperta dell'app (AUMID, o nome come lo mostra il dock): prima le icone del dock con
+    // finestre, poi le finestre aperte (anche di app nascoste dal dock), dalla piu' in alto. false se non ce n'e'
+    bool portaDavantiApp(const std::wstring& aumid, const std::wstring& nome, const char* chi) {
+        const std::wstring a = minuscolo(aumid);
+        if (a.empty() && nome.empty()) return false;
+        char t[160];
+        // una finestra dell'icona del dock (per AUMID/exe o, se perNome, per nome dell'app), dalla piu' in alto
+        auto dalDock = [&](bool perNome) {
+            for (Voce& v : voci) {
+                if (v.uscente || v.finestre.empty() || (v.avvio.size() && v.avvio[0] == L'*')) continue;
+                if (perNome ? (nome.empty() || _wcsicmp(v.nome.c_str(), nome.c_str())) : !appCorrisponde(a, v.aumid, v.exe)) continue;
+                HWND scelta = nullptr;
+                for (HWND h = GetTopWindow(nullptr); h && !scelta; h = GetWindow(h, GW_HWNDNEXT))
+                    if (std::find(v.finestre.begin(), v.finestre.end(), h) != v.finestre.end()) scelta = h;
+                // nessuna delle sue finestre esiste ancora (chiusa appena prima del clic, l'evento non e' ancora
+                // arrivato): si passa alle altre strade invece di chiamare un HWND scaduto (R20261121-140048-S8)
+                if (!scelta) continue;
+                if (registro) { snprintf(t, sizeof t, "%s: clic, app nel dock in primo piano%s", chi, perNome ? " (per nome)" : ""); scrivi(t); }
+                portaDavanti(scelta);
+                return true;
+            }
+            return false;
+        };
+        // prima le corrispondenze esatte (AUMID o exe: dock, poi tutte le finestre), il nome dell'app solo alla fine: una
+        // corrispondenza per nome non passa davanti a una esatta (R20261206-121700-S1)
+        if (!a.empty() && dalDock(false)) return true;
+        if (a.empty()) return dalDock(true);
+        for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
+            if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) || GetWindowTextLengthW(h) == 0) continue;
+            BOOL nascosta = FALSE; DwmGetWindowAttribute(h, DWMWA_CLOAKED, &nascosta, sizeof(nascosta));
+            if (nascosta && !IsIconic(h)) continue;
+            if (!appCorrisponde(a, aumidFinestra(h), exeProcesso(h))) continue;
+            if (registro) { snprintf(t, sizeof t, "%s: clic, finestra aperta in primo piano", chi); scrivi(t); }
+            portaDavanti(h);
+            return true;
+        }
+        return dalDock(true);
+    }
     // percorso completo di un processo in esecuzione con questo nome di file (minuscolo), vuoto se non c'e'. Se ci sono
     // processi con lo stesso nome in cartelle diverse non si sa quale suoni: vuoto anche allora, per non avviare un
     // programma diverso dal lettore (R20261121-140048-S2)

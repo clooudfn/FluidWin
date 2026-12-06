@@ -2495,7 +2495,8 @@ inline auto Motore::eseguiPannello(const Elemento& e) -> void {
                 chiudiPannello();
                 // la notifica se ne va solo se l'app si e' aperta: app disinstallata o non attivabile, la notifica resta
                 // nel centro notifiche di Windows (R20261121-001738-S13)
-                const bool aperta = !n.aumid.empty() && (INT_PTR)ShellExecuteW(nullptr, L"open", (L"shell:AppsFolder\\" + n.aumid).c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
+                // (la finestra gia' aperta dell'app, se c'e': #54)
+                const bool aperta = apriAppNotifica(n.aumid, n.app);
                 if (aperta) lettoreN.rimuovi(n.id);
             }
             break;

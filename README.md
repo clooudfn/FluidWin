@@ -128,6 +128,14 @@ language (eight of them), the shape of the corners, how the dock glass looks, an
 
 ...and a lot more.
 
+## What's new in 1.5.1
+
+- **Drag files onto the dock:** hold a dragged file over an app's icon and its window comes to the front; drop it on
+  the icon and the app opens it (#55).
+- **Minimized windows in Alt+Tab:** the overview now shows them too, as a tile with the app icon; pick one to restore
+  it. You can turn this off in Settings > Keyboard and mouse (#53).
+- **Clicking a notification** brings the app's open window to the front instead of opening a new one (#54).
+
 ## What's new in 1.5.0
 
 A release about going deep: three full code reviews, a whole morning of stress tests, and the bugs they found fixed.
