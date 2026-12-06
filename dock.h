@@ -64,6 +64,7 @@
 #include <powrprof.h>
 #include "notifiche.h"
 #include "menu.h"
+#include "suggerimento.h"
 #include "notch.h"
 #include "comodita.h"
 #include "mixer.h"
@@ -100,6 +101,7 @@ static const UINT_PTR TIMER_BORDO = 8;   // dock nascosto: controlla se il mouse
 static const UINT_PTR TIMER_DOPO = 9;    // launcher o centro di controllo da aprire quando l'altro ha finito di chiudersi
 static const UINT_PTR TIMER_CITTA = 10;  // (finestra del pannello) ricerca della citta' del meteo: attesa dopo l'ultimo tasto e risultati
 static const UINT_PTR TIMER_FILE_L = 11; // (finestra del launcher) file e cartelle: la ricerca parte 0,2 s dopo l'ultimo tasto
+static const UINT_PTR TIMER_SUGG_L = 15; // (finestra del launcher) suggerimento col nome intero dopo un passaggio fermo
 static const UINT_PTR TIMER_DESKTOP = 12; // "Mostra il desktop" / "Ripristina le finestre": una finestra ogni 45 ms
 static const UINT_PTR TIMER_ANTEPRIME = 13; // anteprime delle finestre: quando aprirle e chiuderle (ogni 80 ms, solo col mouse sul dock o aperte)
 static const UINT_PTR TIMER_TESTA = 14;     // testa del dock (musica e timer): ridisegno a ~16 fotogrammi al secondo, solo mentre c'e'
@@ -572,6 +574,8 @@ public:
         if (avvisiRete) { CancelMibChangeNotify2(avvisiRete); avvisiRete = nullptr; }
         chiudiAudio();
         mix.chiudi();   // sessioni e enumeratore del mixer (B-06; li rifa' leggi() se il dock riparte)
+        if (dropLauncherOk) { RevokeDragDrop(launcher); dropLauncherOk = false; }
+        sugg.nascondi();
         fermaIcone();
         fermaNotifiche();
         logoControllo.Reset();
@@ -1969,11 +1973,21 @@ private:
             if (!trovata && nascosta) { finestreNascoste.push_back(h); continue; }
             if (!trovata) {
                 Voce v; v.exe = exe; v.aumid = id;
-                v.avvio = (appFrame && !id.empty()) ? L"shell:AppsFolder\\" + id : exe;
-                const std::wstring& nk = (appFrame && !id.empty()) ? v.avvio : exe;
+                // app di pacchetto aperta ma non fissata (WhatsApp, Impostazioni...): si apre e prende l'icona dalla
+                // cartella delle app, come le fissate. Con l'exe l'icona era quella generica di Windows (l'icona vera
+                // sta nel manifesto del pacchetto, non nel file). L'AUMID di un'app di pacchetto contiene sempre "!";
+                // molte finestre pero' non lo dicono: si ricava dal percorso sotto WindowsApps (avvioPacchetto)
+                bool pacchettoId = !id.empty() && id.find(L'!') != std::wstring::npos;
+                std::wstring avvioPac;
+                if (!pacchettoId && exe.find(L"\\windowsapps\\") != std::wstring::npos) {
+                    avvioPac = avvioPacchetto(exe);
+                    if (avvioPac.size() > 17) { pacchettoId = true; v.aumid = avvioPac.substr(17); }
+                }
+                v.avvio = pacchettoId ? (avvioPac.empty() ? L"shell:AppsFolder\\" + id : avvioPac) : exe;
+                const std::wstring& nk = pacchettoId ? v.avvio : exe;
                 auto nm = nomiExe.find(nk);   // il nome leggibile si legge dal file una volta sola
                 if (nm == nomiExe.end()) {
-                    std::wstring n = (appFrame && !id.empty()) ? nomePacchetto(v.avvio) : L"";
+                    std::wstring n = pacchettoId ? nomePacchetto(v.avvio) : L"";
                     if (n.empty()) n = nomeExe(exe);
                     nm = nomiExe.emplace(nk, std::move(n)).first;
                 }
@@ -4006,6 +4020,12 @@ private:
             // fermi su un'app con finestre: la sua finestra davanti, una volta (OLE chiama DragOver anche a mouse fermo)
             const ULONGLONG t = GetTickCount64();
             if (i != candidata) { candidata = i; tSopra = t; attivata = false; }
+            // fermi sull'icona "App" col file: si apre il launcher, cosi' si puo' lasciare il file su una sua tessera
+            // (come lo Start di Windows). Poi il trascinamento continua nella finestra del launcher.
+            else if (!attivata && file && i >= 0 && d->voci[i].avvio == AVVIO_LAUNCHER && t - tSopra >= 500) {
+                attivata = true;
+                if (!d->lAperto) d->apriLauncher();
+            }
             else if (!attivata && app(i) && !d->voci[i].finestre.empty() && t - tSopra >= 700) { attivata = true; d->davantiPerTrascinamento(i); }
             const int s = (file && i >= 0 && d->voci[i].avvio == AVVIO_CESTINO) ? i : -1;
             // (solo se la sorgente permette lo spostamento: *e porta gli effetti che consente)
@@ -4061,6 +4081,47 @@ private:
             return S_OK;
         }
     } bersaglioDrop;
+    // file trascinati su una tessera del launcher (aperta durante il trascinamento): la tessera si accende, lasciandoli
+    // li' si aprono con quell'app. Come il dock (#55), mai lo spostamento: la sorgente non deve perdere i suoi file.
+    struct BersaglioLauncher : IDropTarget {
+        Motore* d = nullptr;
+        bool file = false;
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r, void** p) override { if (r == IID_IUnknown || r == IID_IDropTarget) { *p = this; return S_OK; } *p = nullptr; return E_NOINTERFACE; }
+        ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+        ULONG STDMETHODCALLTYPE Release() override { return 1; }
+        HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* o, DWORD, POINTL pt, DWORD* e) override {
+            FORMATETC f = {CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+            file = o && o->QueryGetData(&f) == S_OK;
+            if (d && d->registro) { char b[64]; snprintf(b, 64, "launcher: DragEnter file=%d", (int)file); d->scrivi(b); }
+            return DragOver(0, pt, e);
+        }
+        HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD* e) override {
+            int i = -1;
+            if (file && d && d->launcher) {
+                POINT p{pt.x, pt.y}; ScreenToClient(d->launcher, &p);
+                i = d->lCellaIn((float)p.x, (float)p.y);
+                if (i >= 0 && d->appDi(i).extra) i = -1;   // impostazioni, web e calcoli non aprono file
+            }
+            if (i != d->lDropSopra) {
+                d->lDropSopra = i; d->lDirty = true;
+                if (d->registro) { char b[96]; snprintf(b, 96, "launcher: DragOver cella %d", i); d->scrivi(b); }
+            }
+            *e = i >= 0 ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+            return S_OK;
+        }
+        HRESULT STDMETHODCALLTYPE DragLeave() override { if (d->lDropSopra != -1) { d->lDropSopra = -1; d->lDirty = true; } return S_OK; }
+        HRESULT STDMETHODCALLTYPE Drop(IDataObject* o, DWORD k, POINTL pt, DWORD* e) override {
+            DragOver(k, pt, e);
+            const int i = d->lDropSopra;
+            if (i < 0 || !o) { *e = DROPEFFECT_NONE; return S_OK; }
+            const std::vector<std::wstring> f = percorsiTrascinati(o);
+            if (d->registro) { char b[96]; snprintf(b, 96, "launcher: Drop cella %d, %zu file", i, f.size()); d->scrivi(b); }
+            d->lDropSopra = -1; d->lDirty = true;
+            if (f.empty()) { *e = DROPEFFECT_NONE; return S_OK; }
+            d->apriFileConApp(i, f);
+            return S_OK;   // (copia: la sorgente non fa niente, i file restano dove sono)
+        }
+    };
     // mixer del volume (vista P_MIXER, mixer.h): indice delle righe = uscita * 1000 + app + 1 (0 = l'uscita)
     mixer::Mixer mix;
     int trascinaMixer = -1;
@@ -4255,7 +4316,19 @@ private:
     }
 
     // ---- launcher: tutte le app, con la ricerca (tasto Win o icona "App" del dock) ----
-    struct AppL { std::wstring nome, avvio, minuscolo; ID2D1Bitmap1* icona = nullptr; bool provata = false; };
+    // extra: risultato che non e' un'app vera (pagina delle impostazioni, calcolo, ricerca sul web). L'icona la disegna
+    // il launcher; non passa dal thread delle icone e non entra nelle sezioni "fissate" e "recenti".
+    enum TipoExtra { TE_NESSUNO = 0, TE_IMPOSTAZIONE, TE_WEB, TE_CALCOLO };
+    struct AppL {
+        std::wstring nome, avvio, minuscolo;
+        std::wstring aiuto;                 // riga piccola sotto il nome (oggi solo il calcolo: "Invio per copiare")
+        ID2D1Bitmap1* icona = nullptr;
+        bool provata = false;
+        int extra = TE_NESSUNO;
+    };
+    // indice nella griglia: un'app di tutteApp oppure un risultato di extra. Cosi' la griglia, la tastiera e il mouse
+    // restano un elenco solo, senza copiare le AppL (e senza toccare il possesso delle icone).
+    struct IndiceL { int i = 0; bool extra = false; };
     HWND launcher = nullptr, vetroLauncher = nullptr;
     IDXGISwapChain1* scL = nullptr; IDCompositionTarget* targetL = nullptr; IDCompositionVisual* visualL = nullptr;
     IDCompositionEffectGroup* effettoL = nullptr; ID2D1Bitmap1* bersaglioL = nullptr;
@@ -4266,8 +4339,19 @@ private:
     RECT rettLauncher{};                   // il launcher vero e proprio (la finestra arriva piu' in basso, fino all'icona)
     POINT ancora{};                        // icona "App": da qui cresce e qui rientra (coordinate della finestra)
     std::vector<AppL> tutteApp;
-    std::vector<int> filtrate;
+    std::vector<AppL> extra;              // risultati non-app della ricerca (impostazioni, calcolo, web)
+    std::vector<IndiceL> filtrate;
     std::wstring query;
+    // App fissate dall'utente e app usate di recente: solo gli avvio (AppUserModelID o percorso shell), nell'ordine
+    // scelto. Stanno in HKCU\Software\FluidWin\Launcher; le voci sparite dall'elenco si tengono finche' l'app torna.
+    std::vector<std::wstring> fisse, recenti;
+    bool lConfigLetta = false;
+    int nFisse = 0, nRecenti = 0;         // quante voci di fisse/recenti si vedono in filtrate (query vuota)
+    // Misure delle sezioni: lRigheY[y] e' la sommita' della riga y (le etichette alzano le righe successive), lEtichette
+    // sono le intestazioni "Fissate", "Recenti", "Tutte le app" da disegnare. Si rifanno a ogni filtra().
+    struct EtichettaL { float y = 0; std::wstring testo; };
+    std::vector<float> lRigheY;
+    std::vector<EtichettaL> lEtichette;
     bool lAperto = false, lChiusura = false, lDirty = false, lAnim = false, lRegione = false, lMouseDentro = false;
     double lScala = 0.15, lVel = 0, lAlfa = 0, lT0 = 0, lChiusoT = -10, lLetto = -1e9;
     // Launcher che nasce dal vetro del dock, come il centro di controllo (centroDalDock): niente vetro suo, e' il vetro
@@ -4282,6 +4366,15 @@ private:
     float lPresaY = 0; double lPresaScroll = 0;
     int lSel = 0, lSopra = -1;
     bool lSopraEnergia = false;
+    // trascinamento di un'app fissata: si riordina sotto il mouse, senza una seconda finestra (la tessera si sposta)
+    int lPresaFissa = -1, lSuggerito = -1;
+    bool lTrascinoFissa = false;
+    float lPresaFx = 0, lPresaFy = 0;   // presa della tessera (lPresaY e' della barra)
+    suggerimento::Suggerimento sugg;   // nome intero della tessera sotto il mouse (le etichette sono corte)
+    // file trascinati su una tessera: la tessera si accende e il file si apre con quell'app (vedi apriFileConApp)
+    int lDropSopra = -1;
+    bool dropLauncherOk = false;
+    BersaglioLauncher dropLauncher;
     // File e cartelle nel launcher (indice.h; issue #14: "la ricerca mostra solo le app"). Mentre si scrive, 0,2 s dopo
     // l'ultimo tasto, un thread chiede all'indice di Windows; sotto la griglia compare la sezione con i risultati del
     // testo lFileTesto e, in fondo, "Cerca in Esplora file". lFileGen scarta i risultati di un testo vecchio; lFileH e'
@@ -4356,7 +4449,30 @@ private:
 
     static bool iniziali(const std::wstring& nome, const std::wstring& q);
     static bool sottosequenza(const std::wstring& nome, const std::wstring& q);
-    void filtra();
+    void filtra(bool mantieni = false);
+    const AppL& appDi(int k) const { const IndiceL& x = filtrate[k]; return x.extra ? extra[x.i] : tutteApp[x.i]; }
+    int rigaDi(int i) const;
+    int colonnaDi(int i) const;
+    int indiceCella(int riga, int colonna) const;
+
+    // fissate e recenti: file di stato in HKCU, ricerca per avvio nell'elenco app, pin/unpin e riordino col mouse
+    void caricaLauncher();
+    static void scriviLista(const wchar_t* nome, const std::vector<std::wstring>& v);
+    static std::vector<std::wstring> leggiLista(const wchar_t* nome);
+    void salvaFisse() const { scriviLista(L"Fisse", fisse); }
+    void salvaRecenti() const { scriviLista(L"Recenti", recenti); }
+    int trovaApp(const std::wstring& avvio) const;
+    bool eFissa(const std::wstring& avvio) const;
+    void alternaFissa(const std::wstring& avvio);
+    void segnaRecente(const std::wstring& avvio);
+    void spostaFissa(int da, int a);
+    void disponiRighe();
+    void disegnaEtichette(D2D1_COLOR_F ink);
+    void disegnaSimboloExtra(int tipo, const D2D1_RECT_F& r, D2D1_COLOR_F ink);
+    void apriExtra(int i);
+    void apriFileConApp(int i, const std::vector<std::wstring>& f);
+    void nascondiSuggerito();
+    void mostraSuggerito();
 
     float lColonne() const;
     float lCellaW() const;

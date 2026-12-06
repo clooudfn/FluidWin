@@ -272,6 +272,8 @@ private:
     bool notificaAttiva = false; double fineNotifica = 0, tControllo = 0;
     std::wstring nApp, nTitolo, nTesto; std::vector<UINT> nPx; int nW = 0, nH = 0; bool iconaNuova = false;
     musica::Lettore lettore; musica::Brano brano; UINT versioneBrano = 0xFFFFFFFF; bool copertinaNuova = false;
+    INT64 posBarra = 0, durBarra = 0; double tBarra = 0;   // barra di avanzamento (ms)
+    bool trascinaBarra = false; double barraAnteprima = -1, tCerca = 0;   // barra: trascinamento e salto in corso
     double risincronizzaAlle = 0;   // dopo play/pausa: quando rileggere lo stato vero (vedi comandoMusica)
 
     // mouse
@@ -347,7 +349,7 @@ private:
         const bool sv = sopraVale();
         if (sv && comodita::timerAttivo()) return TIMER_APERTO;
         if (sv && !scaffale.empty()) return SCAFFALE;
-        if (sv && brano.c) return APERTO;
+        if (sv && brano.c && (brano.suona || !brano.titolo.empty())) return APERTO;   // (sessione finita e senza titolo: niente player)
         if (comodita::timerAttivo()) return TIMER;
         if (brano.c && brano.suona) return MUSICA;
         return ORA;
@@ -502,6 +504,15 @@ private:
             brano = std::move(b);
             ridisegnare = true;
         }
+        // barra di avanzamento: posizione e durata del brano (la posizione scorre fra una lettura e l'altra).
+        // Mentre si trascina o subito dopo un salto la posizione e' quella nostra: non si fa sovrascrivere
+        if (brano.c) {
+            INT64 p = 0, du = 0;
+            lettore.avanzamento(p, du);
+            if (du > 0 && durBarra == 0) ridisegnare = true;   // (durata arrivata dopo il titolo)
+            durBarra = du;
+            if (!trascinaBarra && t >= tCerca) posBarra = p;
+        } else { posBarra = durBarra = 0; }
         // timer: si ridisegna a ogni secondo che cambia; suona: a ogni giro (il cerchio pulsa)
         if (comodita::timerAttivo()) {
             const ULONGLONG sec = (comodita::timerResto() + 999) / 1000;
@@ -533,7 +544,7 @@ private:
         const int m = (int)(4 * dpi);
         RECT largo = {c.left - m, c.top, c.right + m, c.bottom + m};
         if (basso) largo = {c.left - m, c.top - m, c.right + m, c.bottom};   // (in basso si allarga verso l'alto)
-        const bool dentro = giu && PtInRect(&largo, p) != FALSE;   // (salito sopra il bordo: mai)
+        const bool dentro = (giu && PtInRect(&largo, p) != FALSE) || trascinaBarra;   // (salito sopra il bordo: mai; trascinando la barra: sempre)
         // col mouse fermo sopra per un attimo (senza tasti: non mentre si trascina una finestra) si apre
         if (!sopra) {
             attesa = dentro && !tasti ? attesa + 1 : 0;
@@ -567,9 +578,11 @@ private:
         const int prima = scena;
         bersagli();
         if (scena != prima) ridisegnare = false;   // ci pensa l'animazione
-        if (ridisegnare && !animando) ridisegna();
+        if (ridisegnare && !animando) { ridisegna(); tBarra = t; }
         // le barrette della musica si muovono: si ridisegna solo il loro rettangolino (tutto il notch costava ~3% di CPU)
         else if (brano.suona && (scena == MUSICA || scena == APERTO) && !animando && salita() < 0.5) ridisegnaBarrette();
+        // barra di avanzamento: 4 volte al secondo bastano (la punta si sposta di un pixel ogni tanto)
+        if (scena == APERTO && brano.suona && !animando && !trascinaBarra && salita() < 0.5 && t - tBarra >= 0.25) { tBarra = t; ridisegnaBarra(); }
         // ogni 2 s di nuovo in cima solo se il notch e' in vista ed e' cambiata la finestra in primo piano (o e' appena sceso)
         const bool inVista = giu || sondaFile || trascinoMio;
         if (inVista && GetTickCount64() - tCima > 2000) {
@@ -902,6 +915,69 @@ private:
         if (rt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) { libera(); return; }
         const RECT sporco = {(LONG)r.left, (LONG)r.top, (LONG)r.right, (LONG)r.bottom};
         mostraAlfa(&sporco);
+    }
+
+    // barra di avanzamento della scena aperta: inizio x, centro y (nei contenuti) e lunghezza
+    bool zonaBarra(float& x, float& y, float& largo) const {
+        if (scena != APERTO || durBarra <= 0) return false;
+        float w, h, R; misura(APERTO, w, h, R);
+        x = sinistra(APERTO) + 100 * dpi;
+        largo = w - 122 * dpi;
+        y = 53.5f * dpi;
+        return true;
+    }
+
+    // solo la striscia della barra: la punta avanza senza ridisegnare tutto il notch
+    void ridisegnaBarra() {
+        float x, y, largo;
+        if (!rt || !pen || !visibile || !zonaBarra(x, y, largo)) return;
+        y += scesa(APERTO);   // (coordinate della finestra)
+        const D2D1_RECT_F r = {std::floor(x - 2), std::floor(y - 1.5f * dpi - 1), std::ceil(x + largo + 2), std::ceil(y + 1.5f * dpi + 1)};
+        rt->BeginDraw();
+        rt->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_ALIASED);
+        rt->Clear(D2D1::ColorF(0, 0, 0, 1));   // li' sotto c'e' solo il nero del notch
+        barraAvanzamento(x, y, largo, 1);
+        rt->PopAxisAlignedClip();
+        if (rt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) { libera(); return; }
+        const RECT sporco = {(LONG)r.left, (LONG)r.top, (LONG)r.right, (LONG)r.bottom};
+        mostraAlfa(&sporco);
+    }
+
+    // ---- barra: clic e trascinamento per saltare nel brano ----
+
+    // clic sulla barra (coordinate dei contenuti): comincia il trascinamento
+    bool iniziaBarra(int x, int y) {
+        float bx, by, largo;
+        if (!zonaBarra(bx, by, largo)) return false;
+        const float d = dpi;
+        if (x < bx - 6 * d || x > bx + largo + 6 * d || std::abs((float)y - by) > 7 * d) return false;
+        trascinaBarra = true;
+        barraAnteprima = std::clamp((x - bx) / std::max(1.0f, largo), 0.0f, 1.0f);
+        SetCapture(fin);
+        ridisegnaBarra();
+        return true;
+    }
+    // mouse mosso col tasto premuto: la punta segue (anche fuori dalla barra, si ferma agli estremi)
+    void muoviBarra(int x) {
+        float bx, by, largo;
+        if (!trascinaBarra) return;
+        if (!zonaBarra(bx, by, largo)) { finisciBarra(false); return; }
+        barraAnteprima = std::clamp((x - bx) / std::max(1.0f, largo), 0.0f, 1.0f);
+        ridisegnaBarra();
+    }
+    // rilascio (applica) o annullamento (per esempio la scena cambia)
+    void finisciBarra(bool applica) {
+        if (!trascinaBarra) return;
+        trascinaBarra = false;
+        if (GetCapture() == fin) ReleaseCapture();
+        const double f = barraAnteprima;
+        barraAnteprima = -1;
+        if (applica && f >= 0 && durBarra > 0) {
+            posBarra = (INT64)std::llround(f * (double)durBarra);
+            tCerca = adesso() + 0.7;   // la lettura arriva fra poco: la barra non torna indietro
+            lettore.comandoPosizione(posBarra);
+        }
+        ridisegnaBarra();
     }
 
     // 'sporco': solo quella parte e' cambiata (Windows copia meno)
@@ -1477,6 +1553,19 @@ private:
         }
     }
 
+    // barra di avanzamento del brano (posizione / durata): traccia grigia e parte piena.
+    // Mentre si trascina vale l'anteprima (barraAnteprima), cosi' la punta segue il mouse
+    void barraAvanzamento(float x, float y, float largo, float a) {
+        const float d = dpi, h = 3 * d;
+        const double f0 = barraAnteprima >= 0 ? barraAnteprima : (durBarra > 0 ? (double)posBarra / (double)durBarra : 0.0);
+        const float f = (float)std::clamp(f0, 0.0, 1.0);
+        colore(1, 1, 1, 0.18f * a);
+        rt->FillRoundedRectangle({{x, y - h / 2, x + largo, y + h / 2}, h / 2, h / 2}, pen);
+        if (f <= 0.002f) return;
+        colore(1, 1, 1, 0.92f * a);
+        rt->FillRoundedRectangle({{x, y - h / 2, x + std::max(h, largo * f), y + h / 2}, h / 2, h / 2}, pen);
+    }
+
     void aperto(float L, float w, float h, float a) {
         const float d = dpi, q = 62 * d, y = 17 * d;
         const D2D1_RECT_F rc = {L + 20 * d, y, L + 20 * d + q, y + q};
@@ -1488,6 +1577,7 @@ private:
         const float tx = L + 100 * d, tr = L + w - 22 * d;
         scrivi(brano.titolo.empty() ? std::wstring(testi::t(L"In riproduzione", L"Now playing")) : brano.titolo, fTitolo, {tx, 14 * d, tr - 22 * d, 34 * d}, a);
         scrivi(brano.artista, fPiccolo, {tx, 34 * d, tr, 50 * d}, 0.62f * a);
+        if (durBarra > 0) barraAvanzamento(tx, 53.5f * d, tr - tx, a);
         barrette(tr - 13 * d, 24 * d, 13 * d, a);   // (stessa posizione di zonaBarrette)
         for (int i = 0; i < 3; i++) {
             const D2D1_POINT_2F c = centroTasto(i);
@@ -1619,13 +1709,23 @@ private:
         switch (m) {
             case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
             case WM_TIMER: if (n && w == 2) n->controlla(); return 0;
-            case WM_LBUTTONDOWN: if (n) { n->premutoX = (short)LOWORD(l); n->premutoY = (short)HIWORD(l) - (int)n->scesa(n->scena); n->premutoS = n->scena == SCAFFALE ? n->oggettoIn(n->premutoX, n->premutoY) : -1; } return 0;
-            case WM_MOUSEMOVE:   // trascinamento fuori dallo scaffale
+            case WM_LBUTTONDOWN: if (n) {
+                    if (n->iniziaBarra((short)LOWORD(l), (short)HIWORD(l) - (int)n->scesa(n->scena))) return 0;   // barra: trascinamento
+                    n->premutoX = (short)LOWORD(l); n->premutoY = (short)HIWORD(l) - (int)n->scesa(n->scena);
+                    n->premutoS = n->scena == SCAFFALE ? n->oggettoIn(n->premutoX, n->premutoY) : -1;
+                } return 0;
+            case WM_MOUSEMOVE:   // barra (trascinamento) o trascinamento fuori dallo scaffale
+                if (n && n->trascinaBarra) { n->muoviBarra((short)LOWORD(l)); return 0; }
                 if (n && n->premutoS != -1 && (w & MK_LBUTTON) && (std::abs((short)LOWORD(l) - n->premutoX) > 5 || std::abs((short)HIWORD(l) - (int)n->scesa(n->scena) - n->premutoY) > 5)) {
                     const int s = n->premutoS; n->premutoS = -1; n->trascinaFuori(s);
                 }
                 return 0;
-            case WM_LBUTTONUP: if (n) { const bool premuto = n->premutoS != -1 || n->scena != SCAFFALE; n->premutoS = -1; if (premuto) n->clicca((short)LOWORD(l), (short)HIWORD(l) - (int)n->scesa(n->scena)); } return 0;
+            case WM_LBUTTONUP: if (n) {
+                    if (n->trascinaBarra) { n->finisciBarra(true); return 0; }   // barra: salto alla posizione
+                    const bool premuto = n->premutoS != -1 || n->scena != SCAFFALE; n->premutoS = -1;
+                    if (premuto) n->clicca((short)LOWORD(l), (short)HIWORD(l) - (int)n->scesa(n->scena));
+                } return 0;
+            case WM_CAPTURECHANGED: if (n && n->trascinaBarra) n->finisciBarra(false); return 0;
             case WM_CLOSE: return 0;
             // dal thread del trascinamento fuori: una riga del registro, poi l'esito (solo se consegnato davvero)
             case WM_USCITA_TRACCIA: if (w < F_QUANTE) tracciaScaffale(FASI_USCITA[w], (unsigned long)l); return 0;

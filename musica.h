@@ -32,6 +32,8 @@ struct Brano {
     std::wstring titolo, artista, aumid;
     std::vector<UINT> copertina;   // pixel BGRA premoltiplicati, LATO x LATO (vuoto se non c'e')
     UINT versione = 0;             // cambia quando cambiano titolo o copertina
+    INT64 posMs = 0, durMs = 0;    // posizione e durata (barra di avanzamento)
+    ULONGLONG tPos = 0;            // quando e' stata letta la posizione (GetTickCount64)
 };
 
 constexpr int LATO = 96;   // misura della copertina tenuta in memoria
@@ -103,16 +105,31 @@ public:
     Brano stato() { std::lock_guard<std::mutex> g(mx); return brano; }
     UINT versione() { std::lock_guard<std::mutex> g(mx); return brano.versione ^ (brano.suona ? 0x80000000u : 0) ^ (brano.c ? 0x40000000u : 0); }
 
+    // posizione e durata (ms) per la barra: la posizione scorre da sola fra una lettura e l'altra
+    void avanzamento(INT64& pos, INT64& dur) {
+        std::lock_guard<std::mutex> g(mx);
+        dur = brano.durMs;
+        pos = dur > 0 ? brano.posMs : 0;
+        if (pos > 0 && dur > 0 && brano.suona && brano.tPos) pos += (INT64)(GetTickCount64() - brano.tPos);
+        if (dur > 0) pos = std::clamp<INT64>(pos, 0, dur);
+    }
+
     // comandi: li esegue il thread di lettura (che possiede la sessione)
-    enum { NIENTE, PLAY_PAUSA, AVANTI, INDIETRO };
+    enum { NIENTE, PLAY_PAUSA, AVANTI, INDIETRO, CERCA };
     // in coda, nell'ordine dei clic: prima un posto solo, e due "Avanti" veloci diventavano un salto (S19)
     void comando(int c) { { std::lock_guard<std::mutex> g(mx); if (daFare.size() < 8) daFare.push_back(c); } if (sveglia) SetEvent(sveglia); }
+    // salto a una posizione (ms): la barra di avanzamento del notch
+    void comandoPosizione(INT64 ms) {
+        { std::lock_guard<std::mutex> g(mx); cercaA = ms; if (daFare.size() < 8) daFare.push_back(CERCA); }
+        if (sveglia) SetEvent(sveglia);
+    }
 
 private:
     std::thread lavoro;
     HANDLE sveglia = nullptr;   // comando o fine: il thread non aspetta il giro (resta aperto fino all'uscita)
     std::atomic<bool> basta{false};
     std::deque<int> daFare;   // protetta da mx
+    INT64 cercaA = 0;         // posizione del salto in coda (protetta da mx)
     std::mutex mx;
     Brano brano;
     void* gestore = nullptr;   // IGlobalSystemMediaTransportControlsSessionManager
@@ -198,6 +215,34 @@ private:
                 b.suona = st == 4;   // Playing (1 aperta, 2 cambiando, 3 fermata, 5 in pausa)
             }
             abi::rilascia(info);
+            // posizione e durata del brano (barra di avanzamento). TimeSpan: unita' da 100 ns
+            void* tl = nullptr;
+            abi::metodo<abi::FnPtr>(s, 8)(s, &tl);   // GetTimelineProperties
+            if (abi::classe(tl, L"Windows.Media.Control.GlobalSystemMediaTransportControlsSessionTimelineProperties")) {
+                typedef HRESULT (STDMETHODCALLTYPE *FnI64)(void*, INT64*);
+                INT64 inizio = 0, fine = 0, pos = 0, ultimo = 0;
+                abi::metodo<FnI64>(tl, 6)(tl, &inizio);    // StartTime
+                abi::metodo<FnI64>(tl, 7)(tl, &fine);      // EndTime
+                abi::metodo<FnI64>(tl, 10)(tl, &pos);      // Position
+                abi::metodo<FnI64>(tl, 11)(tl, &ultimo);   // LastUpdatedTime (DateTime, 100 ns dal 1601)
+                if (fine > inizio && pos >= inizio) {
+                    // Position si aggiorna solo ogni tanto (il sistema la manda a scatti): il tempo passato
+                    // dall'ultimo aggiornamento va aggiunto, se no la barra salta avanti a scatti di secondi
+                    if (b.suona && ultimo > 0) {
+                        FILETIME ft{}; GetSystemTimePreciseAsFileTime(&ft);
+                        const ULONGLONG ora = ((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+                        if (ora > (ULONGLONG)ultimo) {
+                            const INT64 passati = (INT64)((ora - (ULONGLONG)ultimo) / 10000);   // 100 ns -> ms
+                            if (passati > 0 && passati < 60000) pos += passati;
+                        }
+                    }
+                    b.posMs = (pos - inizio) / 10000;
+                    b.durMs = (fine - inizio) / 10000;
+                    if (b.posMs > b.durMs) b.posMs = b.durMs;
+                    b.tPos = GetTickCount64();
+                }
+            }
+            abi::rilascia(tl);
             void* op = nullptr;
             abi::metodo<abi::FnPtr>(s, 7)(s, &op);   // TryGetMediaPropertiesAsync
             void* p = abi::risultato(op);
@@ -238,6 +283,18 @@ private:
     }
 
     void esegui(int c) {
+        if (c == CERCA) {   // salto a una posizione: TryChangePlaybackPositionAsync (TimeSpan, 100 ns)
+            INT64 ms = 0;
+            { std::lock_guard<std::mutex> g(mx); ms = cercaA; }
+            void* s = sessione();
+            if (!s) return;
+            void* op = nullptr;
+            abi::metodo<HRESULT (STDMETHODCALLTYPE*)(void*, INT64, void**)>(s, 24)(s, ms * 10000, &op);
+            abi::attendi(op, 1000);   // da' un booleano, non un oggetto: niente GetResults
+            abi::rilascia(op);
+            abi::rilascia(s);
+            return;
+        }
         void* s = sessione();
         if (!s) return;
         const int i = c == PLAY_PAUSA ? 20 : c == AVANTI ? 16 : 17;   // TryTogglePlayPause / TrySkipNext / TrySkipPrevious

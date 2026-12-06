@@ -1,6 +1,7 @@
 // Launcher di FluidWin: tutte le app con la ricerca (tasto Win o icona "App" del dock). Metodi di dock::Motore,
 // dichiarati in dock.h (che include questo file).
 #pragma once
+#include "ricerca.h"   // pagine delle impostazioni e calcolatrice, condivise con il Win+Tab
 
 namespace dock {
 
@@ -29,6 +30,144 @@ inline DWORD WINAPI Motore::threadIcone(LPVOID p) {
 }
 
 inline auto Motore::chiaveIcona(const std::wstring& percorso, int lato) -> std::wstring { return std::to_wstring(lato) + L"|" + percorso; }
+
+// ---- fissate e recenti: due elenchi di avvio in HKCU\Software\FluidWin\Launcher ----
+// (una riga per voce: gli avvio non contengono mai un a capo; 8 KB bastano per decine di app)
+inline auto Motore::scriviLista(const wchar_t* nome, const std::vector<std::wstring>& v) -> void {
+    std::wstring s;
+    for (const auto& x : v) { s += x; s.push_back(L'\n'); }
+    HKEY k = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\FluidWin\\Launcher", 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return;
+    RegSetValueExW(k, nome, 0, REG_SZ, (const BYTE*)s.c_str(), (DWORD)((s.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(k);
+}
+
+inline auto Motore::leggiLista(const wchar_t* nome) -> std::vector<std::wstring> {
+    wchar_t b[8192] = L"";
+    DWORD n = sizeof(b);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\FluidWin\\Launcher", nome, RRF_RT_REG_SZ, nullptr, b, &n) != ERROR_SUCCESS) return {};
+    std::vector<std::wstring> v;
+    for (wchar_t* p = b; *p;) {
+        wchar_t* q = wcschr(p, L'\n');
+        if (q) *q = 0;
+        if (*p) v.emplace_back(p);
+        if (!q) break;
+        p = q + 1;
+    }
+    return v;
+}
+
+inline auto Motore::caricaLauncher() -> void {
+    if (lConfigLetta) return;
+    lConfigLetta = true;
+    fisse = leggiLista(L"Fisse");
+    recenti = leggiLista(L"Recenti");
+    // (una voce sparita dall'elenco app resta qui: se l'app torna, torna anche la sua tessera)
+}
+
+inline auto Motore::trovaApp(const std::wstring& avvio) const -> int {
+    for (int i = 0; i < (int)tutteApp.size(); i++) if (tutteApp[i].avvio == avvio) return i;
+    return -1;
+}
+
+inline auto Motore::eFissa(const std::wstring& avvio) const -> bool {
+    return std::find(fisse.begin(), fisse.end(), avvio) != fisse.end();
+}
+
+inline auto Motore::alternaFissa(const std::wstring& avvio) -> void {
+    if (avvio.empty()) return;
+    auto it = std::find(fisse.begin(), fisse.end(), avvio);
+    if (it == fisse.end()) fisse.push_back(avvio); else fisse.erase(it);
+    salvaFisse();
+    filtra(true);
+    lDirty = true;
+}
+
+inline auto Motore::segnaRecente(const std::wstring& avvio) -> void {
+    if (avvio.empty() || avvio[0] == L'*') return;
+    recenti.erase(std::remove(recenti.begin(), recenti.end(), avvio), recenti.end());
+    recenti.insert(recenti.begin(), avvio);
+    if (recenti.size() > 12) recenti.resize(12);
+    salvaRecenti();
+}
+
+// il riordino lavora sulle sole voci visibili, poi rimette in coda quelle sparite: l'ordine scelto resta anche se
+// un'app viene disinstallata e reinstallata
+inline auto Motore::spostaFissa(int da, int a) -> void {
+    if (da < 0 || a < 0 || da >= nFisse || a >= nFisse || da == a) return;
+    std::vector<std::wstring> vis;
+    for (int i = 0; i < nFisse; i++) vis.push_back(appDi(i).avvio);
+    const std::wstring x = vis[da];
+    vis.erase(vis.begin() + da);
+    vis.insert(vis.begin() + a, x);
+    std::vector<std::wstring> nuovo = vis;
+    for (const auto& p : fisse) if (std::find(vis.begin(), vis.end(), p) == vis.end()) nuovo.push_back(p);
+    fisse = std::move(nuovo);
+    filtra(true);
+    lPresaFissa = a;
+    lSopra = a;
+    lDirty = true;
+}
+
+// Altezza e posizione delle righe: le intestazioni delle sezioni occupano 26 punti e alzano solo le righe dopo.
+inline auto Motore::disponiRighe() -> void {
+    lRigheY.clear(); lEtichette.clear();
+    const int rF = (nFisse + 5) / 6, rR = (nRecenti + 5) / 6;
+    const int resto = std::max(0, (int)filtrate.size() - nFisse - nRecenti);
+    const int tot = rF + rR + (resto + 5) / 6;   // (ogni sezione riparte da una riga nuova)
+    const bool sezioni = query.empty() && (nFisse > 0 || nRecenti > 0);
+    float y = lGrigliaTop();
+    auto etichetta = [&](const wchar_t* it, const wchar_t* en) {
+        EtichettaL e; e.y = y; e.testo = testi::t(it, en);
+        lEtichette.push_back(std::move(e));
+        y += 26 * dpi;
+    };
+    int r = 0;
+    if (nFisse > 0) {
+        if (sezioni) etichetta(L"Fissate", L"Pinned");
+        for (int k = 0; k < rF && r < tot; k++, r++) { lRigheY.push_back(y); y += lCellaH(); }
+    }
+    if (nRecenti > 0) {
+        if (sezioni) etichetta(L"Recenti", L"Recent");
+        for (int k = 0; k < rR && r < tot; k++, r++) { lRigheY.push_back(y); y += lCellaH(); }
+    }
+    if (r < tot) {
+        if (sezioni) etichetta(L"Tutte le app", L"All apps");
+        for (; r < tot; r++) { lRigheY.push_back(y); y += lCellaH(); }
+    }
+}
+
+inline auto Motore::nascondiSuggerito() -> void {
+    if (launcher) KillTimer(launcher, TIMER_SUGG_L);
+    if (sugg.aperto) sugg.nascondi();
+    lSuggerito = -1;
+}
+
+inline auto Motore::mostraSuggerito() -> void {
+    if (!launcher || lSopra < 0 || lSopra >= (int)filtrate.size() || lTrascinoFissa) return;
+    const AppL& a = appDi(lSopra);
+    // nomi uguali (due versioni della stessa app): la coda del percorso li distingue
+    int simili = 0;
+    for (const auto& x : tutteApp) if (x.minuscolo == a.minuscolo) simili++;
+    std::wstring t = a.nome;
+    if (simili > 1) {
+        std::wstring coda = a.avvio;
+        const size_t b = coda.find_last_of(L"\\/");
+        if (b != std::wstring::npos) coda = coda.substr(b + 1);
+        const size_t punto = coda.find(L'!');
+        if (punto != std::wstring::npos) coda.resize(punto);
+        const size_t sotto = coda.find(L'_');
+        if (sotto != std::wstring::npos) coda.resize(sotto);
+        if (!coda.empty()) t += L"  ·  " + coda;
+    }
+    // solo se l'etichetta e' tagliata: il nome intero serve allora davvero (le due "Application Verifier (...)")
+    if (simili < 2 && larghezzaTesto(a.nome, fmtNome) <= lCellaW() - 14 * dpi) { nascondiSuggerito(); return; }
+    const D2D1_RECT_F r = lCella(lSopra);
+    POINT p{(LONG)((r.left + r.right) / 2), (LONG)(r.bottom + 6 * dpi)};
+    ClientToScreen(launcher, &p);
+    sugg.mostra(t, p.x, p.y, dpi);
+    lSuggerito = lSopra;
+}
 
 inline DWORD WINAPI Motore::threadSottofondo(LPVOID p) {
     Sottofondo* l = (Sottofondo*)p;
@@ -127,6 +266,8 @@ inline auto Motore::creaLauncher(HINSTANCE inst) -> bool {
     RegisterClassW(&wl);
     launcher = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, wl.lpszClassName, L"App",
                                WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
+    dropLauncher.d = this;
+    dropLauncherOk = launcher && SUCCEEDED(RegisterDragDrop(launcher, &dropLauncher));   // file su una tessera
     vetroLauncher = creaVetro(inst);
     BOOL niente = TRUE; DwmSetWindowAttribute(launcher, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
     // ogni passo puo' fallire: false (niente launcher), mai un puntatore nullo usato dopo (audit FW-AUDIT-004)
@@ -232,21 +373,100 @@ inline auto Motore::sottosequenza(const std::wstring& nome, const std::wstring& 
     return k == q.size();
 }
 
-inline auto Motore::filtra() -> void {
-    filtrate.clear();
-    const std::wstring q = minuscolo(query);
-    std::vector<int> livelli[3];   // iniziali, contiene, lettere in ordine
-    for (int i = 0; i < (int)tutteApp.size(); i++) {
-        if (q.empty()) { filtrate.push_back(i); continue; }
-        const std::wstring& n = tutteApp[i].minuscolo;
-        const size_t p = n.find(q);
-        if (p == 0 || (p != std::wstring::npos && n[p - 1] == L' ')) filtrate.push_back(i);
-        else if (q.size() >= 2 && iniziali(n, q)) livelli[0].push_back(i);
-        else if (p != std::wstring::npos) livelli[1].push_back(i);
-        else if (q.size() >= 3 && sottosequenza(n, q)) livelli[2].push_back(i);
+// pagina delle impostazioni: nome e parole chiave, lo stesso ordine del Win+Tab (prefisso, parola, contiene, chiavi)
+inline int punteggioPagina(const std::wstring& nome, const std::wstring& chiavi, const std::wstring& q) {
+    const std::wstring n = [&] { std::wstring s = nome; for (auto& c : s) c = (wchar_t)towlower(c); return s; }();
+    const size_t p = n.find(q);
+    if (p == 0) return 4;
+    if (p != std::wstring::npos && n[p - 1] == L' ') return 3;
+    if (p != std::wstring::npos) return 2;
+    const std::wstring k = [&] { std::wstring s = chiavi; for (auto& c : s) c = (wchar_t)towlower(c); return s; }();
+    return k.find(q) != std::wstring::npos ? 1 : 0;
+}
+
+inline std::wstring urlRicercaLauncher(const std::wstring& q) {
+    std::wstring u = L"https://www.google.com/search?q=";
+    const int n8 = WideCharToMultiByte(CP_UTF8, 0, q.c_str(), (int)q.size(), nullptr, 0, nullptr, nullptr);
+    std::string b8(n8 > 0 ? n8 : 0, '\0');
+    if (n8 > 0) WideCharToMultiByte(CP_UTF8, 0, q.c_str(), (int)q.size(), b8.data(), n8, nullptr, nullptr);
+    for (unsigned char c : b8) {
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) u += (wchar_t)c;
+        else if (c == ' ') u += L'+';
+        else { wchar_t h[4]; swprintf(h, 4, L"%%%02X", c); u += h; }
     }
-    for (auto& l : livelli) filtrate.insert(filtrate.end(), l.begin(), l.end());
-    lSel = 0; lScrollObj = 0; lDirty = true; lSelTastiera = false;
+    return u;
+}
+
+inline auto Motore::filtra(bool mantieni) -> void {
+    nascondiSuggerito();
+    const int sel = lSel;
+    filtrate.clear();
+    extra.clear();
+    nFisse = nRecenti = 0;
+    const std::wstring q = minuscolo(query);
+    auto aggiungi = [&](int i) { filtrate.push_back({i, false}); };
+    if (q.empty()) {
+        // Fissate, poi Recenti, poi tutte le altre: una sola griglia, con le intestazioni sopra le sezioni.
+        std::unordered_set<std::wstring> gia;
+        for (const auto& p : fisse) {
+            const int i = trovaApp(p);
+            if (i >= 0 && gia.insert(p).second) { aggiungi(i); nFisse++; }
+        }
+        for (const auto& p : recenti) {
+            const int i = trovaApp(p);
+            if (i >= 0 && !gia.count(p) && gia.insert(p).second) { aggiungi(i); nRecenti++; }
+        }
+        for (int i = 0; i < (int)tutteApp.size(); i++) if (!gia.count(tutteApp[i].avvio)) aggiungi(i);
+    } else {
+        std::vector<int> livelli[3];   // iniziali, contiene, lettere in ordine
+        for (int i = 0; i < (int)tutteApp.size(); i++) {
+            const std::wstring& n = tutteApp[i].minuscolo;
+            const size_t p = n.find(q);
+            if (p == 0 || (p != std::wstring::npos && n[p - 1] == L' ')) aggiungi(i);
+            else if (q.size() >= 2 && iniziali(n, q)) livelli[0].push_back(i);
+            else if (p != std::wstring::npos) livelli[1].push_back(i);
+            else if (q.size() >= 3 && sottosequenza(n, q)) livelli[2].push_back(i);
+        }
+        for (auto& l : livelli) for (int i : l) aggiungi(i);
+
+        // risultati che non sono app: calcolo, pagine delle impostazioni, ricerca sul web. Stanno in coda alle app,
+        // come le righe "Cerca sul web" del Win+Tab; le frecce ci arrivano da sole.
+        double val = 0;
+        if (ricerca::Calcolo::valuta(query, val)) {
+            wchar_t b[64]; swprintf(b, 64, L"%.10g", val);
+            std::wstring s = b; const wchar_t vg = testi::virgola(); for (auto& c : s) if (c == L'.') c = vg;
+            AppL a; a.nome = L"= " + s; a.avvio = s; a.extra = TE_CALCOLO;
+            a.aiuto = testi::t(L"Invio per copiare il risultato", L"Enter to copy the result");
+            extra.push_back(std::move(a));
+        }
+        {
+            struct Trovata { int punti = 0, i = 0; };
+            const auto& pp = ricerca::Ricerca::impostazioni();
+            std::vector<Trovata> trovate;
+            for (int i = 0; i < (int)pp.size(); i++) {
+                if (pp[i].azione == L"*fluidwin") continue;   // le impostazioni di FluidWin si aprono dal dock
+                const int s = punteggioPagina(pp[i].titolo, pp[i].sotto, q);
+                if (s > 0) trovate.push_back({s, i});
+            }
+            std::stable_sort(trovate.begin(), trovate.end(), [](const Trovata& a, const Trovata& b) { return a.punti > b.punti; });
+            for (int k = 0; k < (int)trovate.size() && k < 4; k++) {
+                const auto& r = pp[trovate[k].i];
+                AppL a; a.nome = r.titolo; a.avvio = r.azione; a.extra = TE_IMPOSTAZIONE;
+                extra.push_back(std::move(a));
+            }
+        }
+        if (query.size() >= 2) {
+            AppL a; a.nome = testi::t(L"Cerca “", L"Search “") + testi::isola(query) + testi::t(L"” sul web", L"” on the web");
+            a.avvio = urlRicercaLauncher(query); a.extra = TE_WEB;
+            extra.push_back(std::move(a));
+        }
+        for (int j = 0; j < (int)extra.size(); j++) filtrate.push_back({j, true});
+    }
+    disponiRighe();
+    if (!mantieni) { lSel = 0; lScrollObj = 0; lSelTastiera = false; }
+    else lSel = std::clamp(sel, 0, std::max(0, (int)filtrate.size() - 1));
+    lScrollObj = std::clamp(lScrollObj, 0.0, lScrollMax());
+    lDirty = true;
     // file e cartelle: testo nuovo -> ricerca 0,2 s dopo l'ultimo tasto (una per parola, non per lettera); testo vuoto
     // -> via i risultati e scartata una ricerca in corso. (filtra si chiama anche quando arriva l'elenco nuovo delle
     // app: col testo uguale non si ricerca)
@@ -431,13 +651,35 @@ inline auto Motore::lGrigliaTop() const -> float { return 84 * dpi; }
 inline auto Motore::lGrigliaBottom() const -> float { return LH - 14 * dpi - (float)lFileH; }
 
 inline auto Motore::lScrollMax() const -> double {
-    const int righe = ((int)filtrate.size() + 5) / 6;
-    return std::max(0.0, (double)(righe * lCellaH() - (lGrigliaBottom() - lGrigliaTop())));
+    if (lRigheY.empty()) return 0;
+    return std::max(0.0, (double)(lRigheY.back() + lCellaH() - lGrigliaBottom()));
+}
+
+// Riga della griglia di una tessera: le sezioni non si mescolano, ognuna riparte da una riga nuova (una riga di
+// fissate con due app resta una riga di due, e le altre app cominciano sotto l'intestazione "Tutte le app").
+inline auto Motore::rigaDi(int i) const -> int {
+    const int rF = (nFisse + 5) / 6, rR = (nRecenti + 5) / 6;
+    if (i < nFisse) return i / 6;
+    if (i < nFisse + nRecenti) return rF + (i - nFisse) / 6;
+    return rF + rR + (i - nFisse - nRecenti) / 6;
+}
+
+inline auto Motore::colonnaDi(int i) const -> int {
+    const int dentro = i < nFisse ? i : (i < nFisse + nRecenti ? i - nFisse : i - nFisse - nRecenti);
+    return dentro % 6;
+}
+
+inline auto Motore::indiceCella(int riga, int colonna) const -> int {
+    for (int i = 0; i < (int)filtrate.size(); i++)
+        if (rigaDi(i) == riga && colonnaDi(i) == colonna) return i;
+    return -1;
 }
 
 inline auto Motore::lCella(int i) const -> D2D1_RECT_F {
-    const float x = 24 * dpi + (i % 6) * lCellaW(), y = lGrigliaTop() + (i / 6) * lCellaH() - (float)lScroll;
-    return {x, y, x + lCellaW(), y + lCellaH()};
+    const int riga = rigaDi(i);
+    const float y = (riga >= 0 && riga < (int)lRigheY.size()) ? lRigheY[riga] : lGrigliaTop() + riga * lCellaH();
+    const float x = 24 * dpi + colonnaDi(i) * lCellaW();
+    return {x, y - (float)lScroll, x + lCellaW(), y - (float)lScroll + lCellaH()};
 }
 
 inline auto Motore::lCellaIn(float x, float y) const -> int {
@@ -482,10 +724,12 @@ inline auto Motore::apriLauncher() -> void {
     // (applicaTutteApp, anche a launcher aperto). Prima si leggeva qui, nel thread principale: 1 s fermo sul portatile
     // dell'utente (165 app, "leggiTutteApp 1046.9 ms" nel suo registro)
     if (tutteApp.empty() || adesso() - lLetto > 600) leggiTutteApp();
+    caricaLauncher();   // fissate e recenti (una volta sola)
     // centro di controllo aperto: prima si chiude lui, poi (TIMER_DOPO) si apre il launcher; mai uno sopra l'altro
     if (!nessunaScheda()) { if (dopo != 1) { chiudiTutte(); apriDopo(1, 0); } return; }
     primaDelLauncher = GetForegroundWindow();
-    query.clear(); filtra(); lSopra = -1; lScroll = 0; lFileH = 0;   // (la sezione dei file riparte chiusa)
+    query.clear(); filtra(); lSopra = -1; lScroll = 0; lFileH = 0; lDropSopra = -1;   // (la sezione dei file riparte chiusa)
+    nascondiSuggerito();
     lAperto = true; lChiusura = false; lScala = 0.12; lVel = 0; lAlfa = 0; lT0 = adesso(); lRegione = false; lRipreso = false;
     // sopra il dock, al centro; la finestra scende fino all'icona "App". Col dock in alto: sotto, al centro; ai lati:
     // accanto al dock, a meta' altezza. Li' la finestra non arriva all'icona: cresce dal suo bordo piu' vicino all'icona
@@ -540,6 +784,9 @@ inline auto Motore::apriLauncher() -> void {
 
 inline auto Motore::chiudiLauncher() -> void {
     if (!lAperto || lChiusura) return;
+    nascondiSuggerito();
+    lDropSopra = -1;
+    lPresaFissa = -1; lTrascinoFissa = false;
     lChiusura = true; lDirty = true;
     lK0 = lK; lTC = adesso();   // (nato dal dock: il vetro rientra da dove e' arrivato)
     if (lRegione) { SetWindowRgn(launcher, nullptr, FALSE); lRegione = false; }   // per rientrare nell'icona serve tutta la finestra
@@ -550,6 +797,7 @@ inline auto Motore::nascondiLauncher() -> void {
     if (lAperto && GetForegroundWindow() == launcher && primaDelLauncher && IsWindow(primaDelLauncher) && IsWindowVisible(primaDelLauncher))
         SetForegroundWindow(primaDelLauncher);
     primaDelLauncher = nullptr;
+    nascondiSuggerito();
     if (launcher) ShowWindow(launcher, SW_HIDE);
     if (vetroLauncher) ShowWindow(vetroLauncher, SW_HIDE);
     if (lAperto) lChiusoT = adesso();
@@ -604,10 +852,191 @@ inline auto Motore::posizionaLauncher() -> void {
 
 inline auto Motore::avviaApp(int i) -> void {
     if (i < 0 || i >= (int)filtrate.size()) return;
-    const AppL& a = tutteApp[filtrate[i]];
+    const AppL& a = appDi(i);
+    if (a.extra) { apriExtra(i); return; }
+    segnaRecente(a.avvio);
     primaDelLauncher = nullptr;   // il primo piano va all'app che si apre
     chiudiLauncher();
+    const HINSTANCE r = ShellExecuteW(nullptr, L"open", a.avvio.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if ((INT_PTR)r <= 32 && registro) { char b[200]; snprintf(b, 200, "launcher: app non avviata (ShellExecute %ld)", (long)(INT_PTR)r); scrivi(b); }
+}
+
+// Incolla il risultato del calcolo: come il Win+Tab, Invio copia e chiude.
+inline void copiaAppuntiLauncher(const std::wstring& t) {
+    const size_t n = (t.size() + 1) * sizeof(wchar_t);
+    if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, n)) {
+        bool ceduto = false;
+        if (void* p = GlobalLock(g)) {
+            memcpy(p, t.c_str(), n);
+            GlobalUnlock(g);
+            if (OpenClipboard(nullptr)) {
+                EmptyClipboard();
+                ceduto = SetClipboardData(CF_UNICODETEXT, g) != nullptr;
+                CloseClipboard();
+            }
+        }
+        if (!ceduto) GlobalFree(g);   // (Windows diventa proprietario solo se SetClipboardData riesce)
+    }
+}
+
+inline auto Motore::apriExtra(int i) -> void {
+    if (i < 0 || i >= (int)filtrate.size()) return;
+    const AppL& a = appDi(i);
+    if (a.extra == TE_CALCOLO) {
+        copiaAppuntiLauncher(a.avvio);
+        scrivi("launcher: risultato del calcolo copiato");
+        chiudiLauncher();
+        return;
+    }
+    primaDelLauncher = nullptr;
+    chiudiLauncher();
     ShellExecuteW(nullptr, L"open", a.avvio.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// minuscole per confrontare i nomi delle app (le maiuscole cambiano da una versione di Windows all'altra)
+inline auto minuscole(std::wstring s) -> std::wstring { for (auto& c : s) c = (wchar_t)std::towlower(c); return s; }
+
+// il gestore della shell per l'estensione e' questa app? Il percorso dell'exe per le app desktop (o l'exe dentro la
+// cartella WindowsApps per quelle di pacchetto, che contiene il nome della famiglia) e, in mancanza, il nome mostrato.
+inline auto gestoreDi(const std::wstring& nome, const std::wstring& famiglia, const std::wstring& exe,
+                      const std::wstring& percorso, const std::wstring& ui) -> bool {
+    if (!exe.empty() && _wcsicmp(percorso.c_str(), exe.c_str()) == 0) return true;
+    if (!famiglia.empty() && minuscole(percorso).find(minuscole(famiglia)) != std::wstring::npos) return true;
+    return !nome.empty() && !ui.empty() && _wcsicmp(ui.c_str(), nome.c_str()) == 0;
+}
+
+// "Apri con" per le app di pacchetto (Notepad, Paint...): ActivateForFile non le riguarda (0x80270254 = contratto non
+// supportato) e la loro voce in shell:AppsFolder non ha ne' un exe ne' un collegamento da lanciare, ma il gestore
+// registrato per l'estensione c'e' ed e' quello che Windows userebbe: gli si passa lo stesso oggetto del trascinamento.
+inline auto apriConGestore(const std::wstring& estensione, const std::wstring& nome, const std::wstring& famiglia,
+                           const std::wstring& exe, IDataObject* dobj, HRESULT& esito) -> bool {
+    esito = E_FAIL;
+    if (estensione.empty() || !dobj) return false;
+    IEnumAssocHandlers* e = nullptr;
+    esito = SHAssocEnumHandlers(estensione.c_str(), ASSOC_FILTER_NONE, &e);
+    if (FAILED(esito) || !e) return false;
+    IAssocHandler* scelto = nullptr;
+    std::wstring sceltoNome;
+    IAssocHandler* h = nullptr;
+    ULONG n = 0;
+    while (e->Next(1, &h, &n) == S_OK && n == 1 && h) {
+        LPWSTR hn = nullptr, hu = nullptr;
+        h->GetName(&hn); h->GetUIName(&hu);
+        const std::wstring percorso = hn ? hn : L"", ui = hu ? hu : L"";
+        CoTaskMemFree(hn); CoTaskMemFree(hu);
+        if (gestoreDi(nome, famiglia, exe, percorso, ui)) { scelto = h; sceltoNome = percorso; break; }
+        h->Release();
+    }
+    e->Release();
+    if (!scelto) return false;
+    esito = scelto->Invoke(dobj);
+    scelto->Release();
+    return SUCCEEDED(esito);
+}
+
+// file lasciati su una tessera: si aprono con quell'app. Le voci della cartella App sono AppUserModelID (app di
+// pacchetto o app desktop): ActivateForFile per le prime, il collegamento/exe per le altre, e in ultima istanza il
+// gestore dell'estensione registrato dall'app stessa. Come nel dock (#55), il primo piano va a chi apre, altrimenti
+// Windows lo lascerebbe alla sorgente del trascinamento.
+inline auto Motore::apriFileConApp(int i, const std::vector<std::wstring>& f) -> void {
+    if (i < 0 || i >= (int)filtrate.size()) return;
+    const AppL& a = appDi(i);
+    if (a.extra || f.empty()) return;
+    segnaRecente(a.avvio);
+    const std::wstring cosa = a.avvio, nome = a.nome;
+    if (registro) { char b[300]; snprintf(b, 300, "launcher: file su %ls [%ls]", nome.c_str(), cosa.c_str()); scrivi(b); }
+    INPUT in[2]{};
+    in[0].type = in[1].type = INPUT_KEYBOARD;
+    in[0].ki.wVk = in[1].ki.wVk = 0xE8; in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, in, sizeof(INPUT));
+    chiudiLauncher();
+    // dal thread del lavoro al registro (la funzione e' un puntatore semplice: si puo' copiare)
+    struct Lavoro {
+        std::wstring cosa, nome;
+        std::vector<std::wstring> f;
+        void (*reg)(const char*);
+        void di(const char* pre, HRESULT hr) const { if (reg) { char b[220]; snprintf(b, 220, "%s 0x%08lx", pre, (unsigned long)hr); reg(b); } }
+        void di(const char* testo) const { if (reg) reg(testo); }
+    };
+    auto* l = new Lavoro{cosa, nome, f, registro};
+    const HANDLE th = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+        std::unique_ptr<Lavoro> l((Lavoro*)p);
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 0;
+        const bool pacchetto = l->cosa.rfind(L"shell:AppsFolder\\", 0) == 0;
+        // famiglia del pacchetto: "Microsoft.WindowsNotepad_8wekyb3d8bbwe" da "...8wekyb3d8bbwe!App"
+        std::wstring famiglia;
+        if (pacchetto) {
+            const std::wstring id = l->cosa.substr(17);
+            const size_t punto = id.find(L'!');
+            if (punto != std::wstring::npos) famiglia = id.substr(0, punto);
+        }
+        std::vector<PIDLIST_ABSOLUTE> id;
+        for (const auto& x : l->f) {
+            PIDLIST_ABSOLUTE q = nullptr;
+            if (SUCCEEDED(SHParseDisplayName(x.c_str(), nullptr, &q, 0, nullptr)) && q) id.push_back(q);
+        }
+        IShellItemArray* arr = nullptr;
+        if (!id.empty()) SHCreateShellItemArrayFromIDLists((UINT)id.size(), (PCIDLIST_ABSOLUTE_ARRAY)id.data(), &arr);
+        if (!arr) { l->di("launcher: file non leggibile dalla shell"); for (auto q : id) CoTaskMemFree(q); CoUninitialize(); return 0; }
+        bool fatto = false;
+        if (pacchetto) {
+            IApplicationActivationManager* m = nullptr;
+            if (SUCCEEDED(CoCreateInstance(CLSID_ApplicationActivationManager, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&m)))) {
+                DWORD pid = 0;
+                const HRESULT hr = m->ActivateForFile(l->cosa.substr(17).c_str(), arr, L"open", &pid);
+                fatto = SUCCEEDED(hr);
+                if (!fatto) l->di("launcher: ActivateForFile no", hr);
+                m->Release();
+            }
+        }
+        // app desktop senza ActivateForFile: il suo exe (o collegamento) coi file come argomenti, come "Apri con"
+        std::wstring exe;
+        if (!fatto) {
+            IShellItem* it = nullptr;
+            if (SUCCEEDED(SHCreateItemFromParsingName(l->cosa.c_str(), nullptr, IID_PPV_ARGS(&it)))) {
+                IShellItem2* it2 = nullptr;
+                if (SUCCEEDED(it->QueryInterface(IID_PPV_ARGS(&it2)))) {
+                    LPWSTR s = nullptr;
+                    if (SUCCEEDED(it2->GetString(PKEY_Link_TargetParsingPath, &s)) && s) { exe = s; CoTaskMemFree(s); }
+                    it2->Release();
+                }
+                it->Release();
+            }
+            if (!exe.empty()) {
+                std::wstring arg;
+                for (const auto& x : l->f) {
+                    if (!arg.empty()) arg += L' ';
+                    arg += L'"'; arg += x; if (!x.empty() && x.back() == L'\\') arg += L'\\'; arg += L'"';
+                }
+                SHELLEXECUTEINFOW se{}; se.cbSize = sizeof(se);
+                se.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+                se.lpVerb = L"open"; se.lpFile = exe.c_str(); se.lpParameters = arg.c_str(); se.nShow = SW_SHOWNORMAL;
+                if (ShellExecuteExW(&se)) {
+                    fatto = true;
+                    if (se.hProcess) { AllowSetForegroundWindow(GetProcessId(se.hProcess)); CloseHandle(se.hProcess); }
+                }
+            }
+        }
+        // app di pacchetto (o exe non lancioabile): il gestore registrato per l'estensione, lo stesso di "Apri con"
+        if (!fatto) {
+            const wchar_t* punto = wcsrchr(l->f.front().c_str(), L'.');
+            if (punto && punto[1]) {
+                IDataObject* dobj = nullptr;
+                if (SUCCEEDED(arr->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&dobj))) && dobj) {
+                    HRESULT esito = E_FAIL;
+                    fatto = apriConGestore(punto, l->nome, famiglia, exe, dobj, esito);
+                    dobj->Release();
+                    if (!fatto) l->di("launcher: nessun gestore per l'estensione", esito);
+                }
+            }
+        }
+        l->di(fatto ? "launcher: file aperto" : "launcher: file non aperto");
+        arr->Release();
+        for (auto q : id) CoTaskMemFree(q);
+        CoUninitialize();
+        return 0;
+    }, l, 0, nullptr);
+    if (th) CloseHandle(th); else delete l;
 }
 
 inline auto Motore::rettEnergia() const -> D2D1_RECT_F { return {LW - 64 * dpi, 22 * dpi, LW - 24 * dpi, 62 * dpi}; }
@@ -615,7 +1044,8 @@ inline auto Motore::rettEnergia() const -> D2D1_RECT_F { return {LW - 64 * dpi, 
 // Menu di Windows per l'app (lo stesso dello Start), con in cima "Aggiungi al dock"
 inline auto Motore::menuApp(int i, POINT pt) -> void {
     if (i < 0 || i >= (int)filtrate.size()) return;
-    const AppL a = tutteApp[filtrate[i]];
+    const AppL a = appDi(i);
+    if (a.extra) return;   // impostazioni, web e calcoli non hanno un menu della shell
     IShellItem* it = nullptr;
     if (FAILED(SHCreateItemFromParsingName(a.avvio.c_str(), nullptr, IID_PPV_ARGS(&it)))) return;
     IContextMenu* cm = nullptr;
@@ -632,23 +1062,36 @@ inline auto Motore::menuApp(int i, POINT pt) -> void {
     }
     it->Release();
     if (!cm) return;
-    const UINT ID_DOCK = 0x7F00;
+    const UINT ID_DOCK = 0x7F00, ID_PIN = 0x7F01;
     HMENU m = CreatePopupMenu();
     if (SUCCEEDED(cm->QueryContextMenu(m, 0, 1, ID_DOCK - 1, CMF_NORMAL))) {
         cm->QueryInterface(IID_PPV_ARGS(&menuShell2)); cm->QueryInterface(IID_PPV_ARGS(&menuShell3));
-        // le voci di Windows, disegnate da noi; in cima il nome dell'app e "Aggiungi al dock"
-        std::vector<menu::Voce> voci = {menu::titolo(a.nome), menu::voce(testi::t(L"Aggiungi al dock", L"Add to dock"), ID_DOCK)};
-        // "Disinstalla" (la voce di Windows, per le app dello Store e per le altre) in cima, subito visibile
+        // le voci di Windows, disegnate da noi; in cima il nome dell'app, "Aggiungi al dock" e il pin
+        std::vector<menu::Voce> voci = {menu::titolo(a.nome), menu::voce(testi::t(L"Aggiungi al dock", L"Add to dock"), ID_DOCK),
+                                        menu::voce(eFissa(a.avvio) ? testi::t(L"Rimuovi da Start", L"Unpin from Start")
+                                                                    : testi::t(L"Aggiungi a Start", L"Pin to Start"), ID_PIN)};
+        // "Disinstalla" in cima; "Pin to Start"/"Pin to taskbar" della shell si tolgono: qui il pin e' un altro e le
+        // voci di Windows cambierebbero lo Start e la barra vera, non il launcher
         UINT idDisinstalla = 0;
-        for (int i = 0; i < GetMenuItemCount(m) && !idDisinstalla; i++) {
-            const UINT id = GetMenuItemID(m, i);
+        std::vector<UINT> salta;
+        for (int k = 0; k < GetMenuItemCount(m); k++) {
+            const UINT id = GetMenuItemID(m, k);
             if (id == (UINT)-1 || id == 0) continue;
             wchar_t v[64] = L"";
-            if (SUCCEEDED(cm->GetCommandString(id - 1, GCS_VERBW, nullptr, (LPSTR)v, 64)) && !_wcsicmp(v, L"Uninstall")) idDisinstalla = id;
+            if (FAILED(cm->GetCommandString(id - 1, GCS_VERBW, nullptr, (LPSTR)v, 64))) continue;
+            if (!_wcsicmp(v, L"Uninstall")) idDisinstalla = id;
+            else if (!_wcsicmp(v, L"PinToStartScreen") || !_wcsicmp(v, L"PinToStartMenu") || !_wcsicmp(v, L"PinToTaskbar") ||
+                     !_wcsicmp(v, L"UnpinFromStartScreen") || !_wcsicmp(v, L"UnpinFromTaskbar")) salta.push_back(id);
         }
         if (idDisinstalla) voci.push_back(menu::voce(testi::t(L"Disinstalla…", L"Uninstall…"), idDisinstalla));
         voci.push_back(menu::separatore());
-        for (auto& v : menu::daHmenu(m)) if (v.id != idDisinstalla || v.separatore) voci.push_back(v);
+        for (auto& v : menu::daHmenu(m)) {
+            if (v.separatore) { voci.push_back(v); continue; }
+            if (v.id == idDisinstalla) continue;
+            if (std::find(salta.begin(), salta.end(), v.id) != salta.end()) continue;
+            voci.push_back(v);
+        }
+        while (!voci.empty() && voci.back().separatore) voci.pop_back();
         // i sottomenu ("Invia a", "Apri con"...) la shell li riempie solo quando stanno per aprirsi
         auto prepara = [this](HMENU s) {
             if (menuShell3) { LRESULT r = 0; menuShell3->HandleMenuMsg2(WM_INITMENUPOPUP, (WPARAM)s, 0, &r); }
@@ -659,6 +1102,9 @@ inline auto Motore::menuApp(int i, POINT pt) -> void {
         if (menuShell2) { menuShell2->Release(); menuShell2 = nullptr; }
         if (cmd == ID_DOCK) {
             aggiungiAlDock(a.nome, exe, id, a.avvio);
+        } else if (cmd == ID_PIN) {
+            alternaFissa(a.avvio);
+            lDirty = true;
         } else if (cmd > 0) {
             CMINVOKECOMMANDINFOEX ci{}; ci.cbSize = sizeof(ci); ci.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
             ci.hwnd = launcher; ci.lpVerb = MAKEINTRESOURCEA(cmd - 1); ci.lpVerbW = MAKEINTRESOURCEW(cmd - 1);
@@ -770,6 +1216,39 @@ inline auto Motore::disegnaIconaApp(const D2D1_RECT_F& r, float alfa, bool scuro
     if (fc) fc->Release();
 }
 
+inline auto Motore::disegnaEtichette(D2D1_COLOR_F ink) -> void {
+    for (const auto& e : lEtichette) {
+        if (e.y + 22 * dpi < lGrigliaTop() - 4 * dpi || e.y > lGrigliaBottom()) continue;
+        pennello->SetColor({ink.r, ink.g, ink.b, 0.55f});
+        scrivi(e.testo, fmtSotto, {28 * dpi, e.y + 2 * dpi, LW - 28 * dpi, e.y + 22 * dpi});
+    }
+}
+
+// simboli dei risultati non-app: ingranaggio (impostazioni), globo (web), riquadro col risultato (calcolo)
+inline auto Motore::disegnaSimboloExtra(int tipo, const D2D1_RECT_F& r, D2D1_COLOR_F ink) -> void {
+    const float s = (r.right - r.left) / 56.0f;
+    const float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+    pennello->SetColor({ink.r, ink.g, ink.b, 0.82f});
+    if (tipo == TE_IMPOSTAZIONE) {
+        dc->DrawEllipse({{cx, cy}, 12 * s, 12 * s}, pennello, 2.2f * s);
+        for (int i = 0; i < 8; i++) {
+            const float a = i * 3.14159265f / 4 + 0.39f, co = std::cos(a), si = std::sin(a);
+            dc->DrawLine({cx + co * 15 * s, cy + si * 15 * s}, {cx + co * 20 * s, cy + si * 20 * s}, pennello, 3.0f * s);
+        }
+        dc->DrawEllipse({{cx, cy}, 4.5f * s, 4.5f * s}, pennello, 1.8f * s);
+    } else if (tipo == TE_WEB) {
+        dc->DrawEllipse({{cx, cy}, 16 * s, 16 * s}, pennello, 1.8f * s);
+        dc->DrawEllipse({{cx, cy}, 7.5f * s, 16 * s}, pennello, 1.4f * s);
+        dc->DrawLine({cx - 16 * s, cy}, {cx + 16 * s, cy}, pennello, 1.4f * s);
+        dc->DrawLine({cx - 13 * s, cy - 8 * s}, {cx + 13 * s, cy - 8 * s}, pennello, 1.2f * s);
+        dc->DrawLine({cx - 13 * s, cy + 8 * s}, {cx + 13 * s, cy + 8 * s}, pennello, 1.2f * s);
+    } else {
+        dc->DrawRoundedRectangle({{cx - 15 * s, cy - 19 * s, cx + 15 * s, cy + 19 * s}, 4 * s, 4 * s}, pennello, 1.8f * s);
+        dc->DrawLine({cx - 8 * s, cy - 5 * s}, {cx + 8 * s, cy - 5 * s}, pennello, 1.8f * s);
+        dc->DrawLine({cx - 8 * s, cy + 5 * s}, {cx + 8 * s, cy + 5 * s}, pennello, 1.8f * s);
+    }
+}
+
 // restituisce false se il launcher si e' appena chiuso
 inline auto Motore::renderLauncher() -> bool {
     // scala con una molla: apre con un piccolo rimbalzo (gelatina), rientra nell'icona rapida e senza
@@ -813,8 +1292,10 @@ inline auto Motore::renderLauncher() -> bool {
             // ogni volta il ritardo dell'animazione, e lo scorrimento andava oltre e rimbalzava (R20261119-195720-S2).
             // Solo per una scelta fatta con la tastiera: rotella e barra hanno la precedenza (R20261119-195720-S1)
             if (lSelTastiera && !query.empty() && lSelFile < 0 && lSel >= 0 && lSel < (int)filtrate.size()) {
-                const int numeroRiga = lSel / 6;   // (divisione intera voluta: la riga della griglia, 6 app per riga)
-                const double alto = lGrigliaBottom() - lGrigliaTop(), riga = numeroRiga * (double)lCellaH();
+                const int numeroRiga = rigaDi(lSel);   // (riga della griglia, con le sezioni)
+                const double alto = lGrigliaBottom() - lGrigliaTop();
+                const double riga = numeroRiga < (int)lRigheY.size() ? lRigheY[numeroRiga] - lGrigliaTop()
+                                                                     : numeroRiga * (double)lCellaH();
                 lScrollObj = std::max(riga + lCellaH() - alto, std::min(lScrollObj, riga));   // (non clamp: con una griglia piu' bassa di una riga il minimo supererebbe il massimo)
             }
             lScrollObj = std::clamp(lScrollObj, 0.0, lScrollMax());
@@ -861,23 +1342,33 @@ inline auto Motore::renderLauncher() -> bool {
         dc->DrawLine({rt.left + lt + 2 * dpi, ly - 9 * dpi}, {rt.left + lt + 2 * dpi, ly + 9 * dpi}, pennello, 1.6f * dpi);
     }
 
-    // griglia delle app
+    // griglia delle app, con le intestazioni di Fissate, Recenti e Tutte le app
     dc->PushAxisAlignedClip({0, lGrigliaTop() - 4 * dpi, LW, lGrigliaBottom()}, D2D1_ANTIALIAS_MODE_ALIASED);
+    disegnaEtichette(ink);
     const float lato = 56 * dpi;
     for (int i = 0; i < (int)filtrate.size(); i++) {
         const auto r = lCella(i);
         if (r.bottom < lGrigliaTop() - lCellaH() || r.top > lGrigliaBottom() + lCellaH()) continue;
-        AppL& a = tutteApp[filtrate[i]];
-        const bool sopra = i == lSopra, scelta = i == lSel && !query.empty() && lSelFile < 0;   // (con una riga dei file scelta, solo quella)
-        if (sopra || scelta) {
-            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, sopra ? 0.12f : 0.08f) : D2D1::ColorF(1, 1, 1, sopra ? 0.55f : 0.4f));
-            const D2D1_RECT_F h = {r.left + 4 * dpi, r.top + 2 * dpi, r.right - 4 * dpi, r.bottom - 2 * dpi};
+        const AppL& a = appDi(i);
+        const bool presa = i == lPresaFissa && lTrascinoFissa;
+        const bool sopra = i == lSopra && !presa, scelta = i == lSel && !query.empty() && lSelFile < 0;   // (con una riga dei file scelta, solo quella)
+        const D2D1_RECT_F h = {r.left + 4 * dpi, r.top + 2 * dpi, r.right - 4 * dpi, r.bottom - 2 * dpi};
+        if (sopra || scelta || presa) {
+            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, presa ? 0.20f : sopra ? 0.12f : 0.08f) : D2D1::ColorF(1, 1, 1, presa ? 0.75f : sopra ? 0.55f : 0.4f));
             dc->FillRoundedRectangle({h, 8 * dpi, 8 * dpi}, pennello);
-            if (scelta) { pennello->SetColor(D2D1::ColorF(0.2f, 0.5f, 1.0f, 0.7f)); dc->DrawRoundedRectangle({h, 8 * dpi, 8 * dpi}, pennello, 1.5f * dpi); }
+            if (scelta || presa) { pennello->SetColor(D2D1::ColorF(0.2f, 0.5f, 1.0f, 0.85f)); dc->DrawRoundedRectangle({h, 8 * dpi, 8 * dpi}, pennello, presa ? 2.2f * dpi : 1.5f * dpi); }
+        }
+        if (i == lDropSopra) {
+            // file sopra la tessera: riquadro pieno e bordo netto, si vede subito dove finira' il file
+            pennello->SetColor(D2D1::ColorF(0.2f, 0.5f, 1.0f, 0.45f));
+            dc->FillRoundedRectangle({h, 8 * dpi, 8 * dpi}, pennello);
+            pennello->SetColor(D2D1::ColorF(0.2f, 0.5f, 1.0f, 1.0f));
+            dc->DrawRoundedRectangle({h, 8 * dpi, 8 * dpi}, pennello, 3.0f * dpi);
         }
         const float cx = (r.left + r.right) / 2;
         const D2D1_RECT_F ri = {cx - lato / 2, r.top + 12 * dpi, cx + lato / 2, r.top + 12 * dpi + lato};
-        if (a.icona) dc->DrawBitmap(a.icona, ri, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        if (a.extra) disegnaSimboloExtra(a.extra, ri, ink);
+        else if (a.icona) dc->DrawBitmap(a.icona, ri, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
         else { pennello->SetColor(D2D1::ColorF(0.5f, 0.5f, 0.55f, 0.5f)); dc->FillRoundedRectangle({ri, lato * 0.22f, lato * 0.22f}, pennello); }
         pennello->SetColor(ink);
         scrivi(a.nome, fmtNome, {r.left + 6 * dpi, ri.bottom + 6 * dpi, r.right - 6 * dpi, ri.bottom + 24 * dpi});
@@ -914,14 +1405,36 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
                     d->lScrollObj = std::clamp(d->lScrollObj + (y < c.top ? -pagina : pagina), 0.0, d->lScrollMax()); d->lSelTastiera = false;
                 } else {
                     d->lTrascinoBarra = true; d->lPresaY = y; d->lPresaScroll = d->lScroll; d->lSelTastiera = false;
+                    d->nascondiSuggerito();
                     SetCapture(h);
                 }
+                d->lDirty = true;
+                return 0;
+            }
+            // tessera fissata: si puo' trascinare per riordinare; se il mouse non si muove, al rilascio si apre
+            const int i = d->lCellaIn(x, y);
+            if (d->query.empty() && i >= 0 && i < d->nFisse) {
+                d->lPresaFissa = i; d->lTrascinoFissa = false; d->lPresaFx = x; d->lPresaFy = y;
+                d->nascondiSuggerito();
+                SetCapture(h);
                 d->lDirty = true;
             }
             return 0;
         }
         case WM_MOUSEMOVE: {
             if (!d->lMouseDentro) { TRACKMOUSEEVENT tm{sizeof(tm), TME_LEAVE, h, 0}; TrackMouseEvent(&tm); d->lMouseDentro = true; }
+            // tessera fissata presa: superata la soglia diventa un trascinamento. Si riordina sotto il mouse (la tessera
+            // lasciata si sposta subito, come nello Start di Windows) e si salva al rilascio.
+            if (d->lPresaFissa >= 0) {
+                if (!d->lTrascinoFissa && (std::abs(x - d->lPresaFx) > 6 * d->dpi || std::abs(y - d->lPresaFy) > 6 * d->dpi))
+                    d->lTrascinoFissa = true;
+                if (d->lTrascinoFissa) {
+                    const int s = d->lCellaIn(x, y);
+                    if (s >= 0 && s < d->nFisse && s != d->lPresaFissa) d->spostaFissa(d->lPresaFissa, s);
+                    d->lDirty = true;
+                    return 0;
+                }
+            }
             if (d->lTrascinoBarra) {
                 // la barra segue il mouse 1:1 (niente inseguimento: lScroll = lScrollObj)
                 const double alt = d->lGrigliaBottom() - d->lGrigliaTop(), c = d->lCursoreBarra().bottom - d->lCursoreBarra().top;
@@ -936,7 +1449,12 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
                 if (sb != d->lSopraBarra) { d->lSopraBarra = sb; d->lDirty = true; }
             }
             const int s = d->lCellaIn(x, y);
-            if (s != d->lSopra) { d->lSopra = s; d->lDirty = true; }
+            if (s != d->lSopra) {
+                d->lSopra = s; d->lDirty = true;
+                // suggerimento col nome intero: solo dopo una sosta sulla stessa tessera (le etichette sono corte)
+                d->nascondiSuggerito();
+                if (s >= 0) SetTimer(h, TIMER_SUGG_L, 550, nullptr);
+            }
             const int sf = d->lFileIn(x, y);
             if (sf != d->lSopraFile) { d->lSopraFile = sf; d->lDirty = true; }
             const D2D1_RECT_F re = d->rettEnergia();
@@ -944,12 +1462,25 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
             if (e != d->lSopraEnergia) { d->lSopraEnergia = e; d->lDirty = true; }
             return 0;
         }
-        case WM_MOUSELEAVE: d->lMouseDentro = false; d->lSopra = -1; d->lSopraFile = -1; d->lSopraEnergia = false; d->lSopraBarra = false; d->lDirty = true; return 0;
+        case WM_MOUSELEAVE: d->lMouseDentro = false; d->lSopra = -1; d->lSopraFile = -1; d->lSopraEnergia = false; d->lSopraBarra = false; d->nascondiSuggerito(); d->lDirty = true; return 0;
         case WM_TIMER:
             if (w == TIMER_FILE_L) { KillTimer(h, TIMER_FILE_L); d->cercaFileLauncher(); return 0; }
+            if (w == TIMER_SUGG_L) { KillTimer(h, TIMER_SUGG_L); d->mostraSuggerito(); return 0; }
             break;
         case WM_LBUTTONUP: {
             if (d->lTrascinoBarra) { d->lTrascinoBarra = false; ReleaseCapture(); d->lDirty = true; return 0; }
+            // tessera fissata: un clic senza spostamento apre l'app; un trascinamento ha gia' riordinato e si salva qui
+            if (d->lPresaFissa >= 0) {
+                const int i = d->lPresaFissa;
+                const bool trascinato = d->lTrascinoFissa;
+                d->lPresaFissa = -1; d->lTrascinoFissa = false;
+                ReleaseCapture();
+                if (trascinato) d->salvaFisse();
+                d->lSopra = i;
+                d->lDirty = true;
+                if (!trascinato) d->avviaApp(i);
+                return 0;
+            }
             { const D2D1_RECT_F b = d->lRettBarra(); if (d->lScrollMax() > 0 && x >= b.left && x < b.right && y >= b.top && y < b.bottom) return 0; }
             if (y > d->LH) { d->chiudiLauncher(); return 0; }   // clic sotto (durante l'animazione): chiude
             if (d->lSopraEnergia) { POINT p{(LONG)x, (LONG)y}; ClientToScreen(h, &p); d->menuEnergia(p); return 0; }
@@ -971,6 +1502,7 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
             break;
         case WM_MOUSEWHEEL:
             d->lSelTastiera = false;   // (la rotella ha la precedenza sulla scelta da tastiera)
+            d->nascondiSuggerito();
             d->lScrollObj = std::clamp(d->lScrollObj - GET_WHEEL_DELTA_WPARAM(w) / (double)WHEEL_DELTA * d->lCellaH() * 0.9, 0.0, d->lScrollMax());
             d->lDirty = true; return 0;
         case WM_CHAR:
@@ -1032,7 +1564,21 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
             int s = d->lSel;
             // pagine: tante righe quante se ne vedono
             const int righePagina = std::max(1, (int)((d->lGrigliaBottom() - d->lGrigliaTop()) / d->lCellaH()));
-            if (w == VK_LEFT) s--; else if (w == VK_RIGHT) s++; else if (w == VK_UP) s -= 6; else if (w == VK_DOWN) s += 6;
+            if (w == VK_LEFT) s--; else if (w == VK_RIGHT) s++;
+            else if (w == VK_UP || w == VK_DOWN) {
+                // su e giu' per righe vere (le sezioni non sono lunghe sempre sei): stessa colonna, altrimenti la piu' vicina
+                const int r0 = d->rigaDi(d->lSel), c0 = d->colonnaDi(d->lSel);
+                const int nr = r0 + (w == VK_UP ? -1 : 1);
+                int cand = -1;
+                if (nr >= 0 && nr < (int)d->lRigheY.size()) {
+                    cand = d->indiceCella(nr, c0);
+                    for (int dc = 1; cand < 0 && dc < 6; dc++) {
+                        cand = d->indiceCella(nr, c0 - dc);
+                        if (cand < 0) cand = d->indiceCella(nr, c0 + dc);
+                    }
+                }
+                if (cand >= 0) s = cand;
+            }
             else if (w == VK_PRIOR) s -= 6 * righePagina; else if (w == VK_NEXT) s += 6 * righePagina;
             else if (w == VK_HOME) s = 0; else if (w == VK_END) s = (int)d->filtrate.size() - 1;
             else break;

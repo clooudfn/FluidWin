@@ -96,6 +96,9 @@ private:
 
 class Ricerca {
 public:
+    // le stesse pagine delle impostazioni del Win+Tab, per la ricerca del launcher (una sola tabella da tenere aggiornata)
+    static const std::vector<Risultato>& impostazioni() { return pagine(); }
+
     std::function<std::vector<std::pair<std::wstring, std::wstring>>()> elencoApp;   // nome, comando d'avvio
     std::function<void()> apriImpostazioni;                                          // impostazioni di FluidWin
     std::function<bool()> conOnda;                                                   // onda di luce accesa nelle impostazioni
