@@ -131,6 +131,36 @@ public:
         return WaitForSingleObject(thread, ms) == WAIT_OBJECT_0;
     }
 
+    // SSID della rete collegata adesso (per la piastrella del centro di controllo, che non avvia questo thread).
+    // Vuoto se nessuna scheda e' collegata o il servizio WLAN non risponde.
+    static std::wstring ssidCollegato() {
+        Api a;
+        if (!a.carica()) return L"";
+        DWORD versione = 0;
+        HANDLE h = nullptr;
+        if (a.apri(2, nullptr, &versione, &h) != ERROR_SUCCESS || !h) { FreeLibrary(a.dll); return L""; }
+        std::wstring ssid;
+        PWLAN_INTERFACE_INFO_LIST il = nullptr;
+        if (a.interfacce(h, nullptr, &il) == ERROR_SUCCESS && il) {
+            for (DWORD i = 0; i < il->dwNumberOfItems && ssid.empty(); i++) {
+                PWLAN_CONNECTION_ATTRIBUTES ca = nullptr;
+                DWORD n = 0;
+                WLAN_OPCODE_VALUE_TYPE tipo = wlan_opcode_value_type_invalid;
+                if (a.interroga(h, &il->InterfaceInfo[i].InterfaceGuid, wlan_intf_opcode_current_connection, nullptr, &n,
+                                (PVOID*)&ca, &tipo) != ERROR_SUCCESS || !ca) continue;
+                if (ca->isState == wlan_interface_state_connected) {
+                    const auto& s = ca->wlanAssociationAttributes.dot11Ssid;
+                    ssid = nomeSsid(std::string((const char*)s.ucSSID, std::min<ULONG>(s.uSSIDLength, DOT11_SSID_MAX_LENGTH)));
+                }
+                a.libera(ca);
+            }
+            a.libera(il);
+        }
+        a.chiudi(h, nullptr);
+        FreeLibrary(a.dll);
+        return ssid;
+    }
+
     void cerca() { chiedi(C_CERCA, ""); }
     // salvata: come la mostrava il pannello al clic (rete con profilo); il lavoro collega solo se e' ancora cosi'
     void collega(const std::string& ssid, bool salvata) { chiedi(salvata ? C_COLLEGA : C_COLLEGA_APERTA, ssid); }
@@ -190,6 +220,7 @@ private:
         decltype(&WlanGetAvailableNetworkList) elenco = nullptr;
         decltype(&WlanConnect) collega = nullptr;
         decltype(&WlanDisconnect) scollega = nullptr;
+        decltype(&WlanQueryInterface) interroga = nullptr;
         decltype(&WlanRegisterNotification) notifiche = nullptr;
         decltype(&WlanFreeMemory) libera = nullptr;
         bool carica() {
@@ -198,7 +229,8 @@ private:
             auto f = [&](auto& p, const char* n) { p = reinterpret_cast<std::remove_reference_t<decltype(p)>>(GetProcAddress(dll, n)); return p != nullptr; };
             const bool ok = f(apri, "WlanOpenHandle") && f(chiudi, "WlanCloseHandle") && f(interfacce, "WlanEnumInterfaces") &&
                    f(scansione, "WlanScan") && f(elenco, "WlanGetAvailableNetworkList") && f(collega, "WlanConnect") &&
-                   f(scollega, "WlanDisconnect") && f(notifiche, "WlanRegisterNotification") && f(libera, "WlanFreeMemory");
+                   f(scollega, "WlanDisconnect") && f(interroga, "WlanQueryInterface") &&
+                   f(notifiche, "WlanRegisterNotification") && f(libera, "WlanFreeMemory");
             // tabella incompleta: via tutto, cosi' il giro dopo non la scambia per caricata (dll valorizzata) e non
             // chiama un puntatore nullo (R20261121-001738-S10)
             if (!ok) { FreeLibrary(dll); *this = Api{}; }

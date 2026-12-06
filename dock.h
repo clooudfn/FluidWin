@@ -35,6 +35,7 @@
 #include "anteprime.h"
 #include "calendario.h"
 #include "wifi.h"
+#include "bluetooth.h"
 #include "indice.h"
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
@@ -732,7 +733,11 @@ public:
             }
             if (adesso() - wlCercataT > 10) { wlCercataT = adesso(); wlan.cerca(); }
         }
-        // centro di controllo aperto: il tempo del timer e lo stato del microfono si aggiornano
+        // Bluetooth aperto: l'elenco si rilegge ogni 3 s (un dispositivo si accende o si spegne da solo)
+        if (pannelloTipo == P_BLUETOOTH && !pChiusura && adesso() - btLettoT > 3) aggiornaBt();
+        // centro di controllo aperto: il tempo del timer, lo stato del microfono e i nomi delle piastrelle
+        // (rete Wi-Fi collegata e dispositivo Bluetooth) si aggiornano; i nomi si rileggono ogni 2 s
+        if (pannelloTipo == P_CONTROLLO && !pChiusura && ++giroNomi % 4 == 0) sis.rileggiNomi();
         if (pannelloTipo == P_CONTROLLO && (comodita::timerAttivo() || comodita::timerSuona() || sensori::Sensori::io().versione != versioneSensoriCentro
                                             || sensori::Sensori::io().versioneTempo != versioneTempoCentro)) {
             versioneSensoriCentro = sensori::Sensori::io().versione; versioneTempoCentro = sensori::Sensori::io().versioneTempo; pDirty = true;
@@ -3644,7 +3649,7 @@ private:
     }
 
     // ---- pannelli in stile iOS (al posto di quelli di Windows, che si agganciano alla barra e la fanno risalire) ----
-    enum { P_NESSUNO, P_SFONDO, P_CONTROLLO, P_NOTIFICHE, P_WIDGET, P_MIXER, P_APPUNTI, P_WIFI };
+    enum { P_NESSUNO, P_SFONDO, P_CONTROLLO, P_NOTIFICHE, P_WIDGET, P_MIXER, P_APPUNTI, P_WIFI, P_BLUETOOTH };
     // reti Wi-Fi (vista P_WIFI, wifi.h): ultima copia del thread, per il disegno
     wifi::Wifi wlan;
     std::vector<wifi::Rete> wlReti;
@@ -3652,7 +3657,16 @@ private:
     std::string wlEsitoDi;
     bool wlCerca = false;
     double wlCercataT = -100;   // ultima scansione chiesta (la vista aperta ne chiede una ogni 10 s)
+    // dispositivi Bluetooth (bluetooth.h): l'elenco costa meno di 2 ms, si legge qui e si tiene per il disegno
+    std::vector<bt::Dispositivo> btDisp;
+    bool btValido = false;             // c'e' una radio (Bluetooth non spento/assente)
+    double btLettoT = -100;            // ultima lettura (vista aperta: si rilegge ogni 3 s)
+    void aggiornaBt();                 // (definita in centro.h: puo' cambiare l'altezza della vista)
+    float altezzaBluetooth() const;
+    int righeBluetooth() const;
+    void disegnaBluetooth(bool scuro, D2D1_COLOR_F ink);
     double wifiK = -1;          // pallina dell'interruttore Wi-Fi della vista: 0 spento .. 1 acceso (animata)
+    double btK = -1;            // lo stesso per l'interruttore della vista Bluetooth
     void copiaWifi() { wlReti = wlan.reti(wlStato, wlEsito, wlEsitoDi, wlCerca); }
     float altezzaWifi() const;
     int righeWifi() const;   // reti che entrano nella vista (stesso numero per altezza, disegno e zone)
@@ -3669,7 +3683,8 @@ private:
                   A_MIXER_VOL, A_MIXER_MUTO, A_MIXER_PRED, A_ALTRE_USCITE,
                   A_APPUNTI, A_APPUNTI_VOCE, A_APPUNTI_TOGLI, A_APPUNTI_SVUOTA,
                   A_W_CITTA, A_W_LUOGO, A_W_UNITA, A_W_ANNULLA, A_W_FONTE,
-                  A_WIFI_RETI, A_WIFI_RETE, A_WIFI_RADIO, A_WIFI_SCOLLEGA, A_WIFI_IMPOSTAZIONI, A_WIFI_PRIVACY };
+                  A_WIFI_RETI, A_WIFI_RETE, A_WIFI_RADIO, A_WIFI_SCOLLEGA, A_WIFI_IMPOSTAZIONI, A_WIFI_PRIVACY,
+                  A_BLUETOOTH_RETI, A_BLUETOOTH_RADIO, A_BLUETOOTH_DISPOSITIVO, A_BLUETOOTH_AGGIUNGI };
     // Ricerca della citta' nella scheda del meteo (widget): aperta o no, avanzamento dell'animazione 0..1 (la scheda si
     // allunga e il contenuto cambia), testo scritto, testo gia' chiesto, istante dell'ultimo tasto (si cerca 0,3 s
     // dopo, non a ogni lettera), luoghi trovati con lo stato della ricerca, riga scelta con le frecce. Stanno fuori
@@ -3920,6 +3935,7 @@ private:
     // ---- numeri delle notifiche, cestino, pila ----
     std::unordered_map<std::wstring, int> numeriNotifiche;   // AppUserModelID (minuscolo) -> quante
     int giroFissate = 0;
+    int giroNomi = 0;                                        // (rilettura dei nomi delle piastrelle col pannello aperto)
     int dropSopra = -1;                                      // icona sotto un trascinamento di file (il cestino)
     pila::Pila pilaDownload;
     int numeroDi(const Voce& v) const {

@@ -25,6 +25,8 @@
 #include <vector>
 #include <atomic>
 #include <mutex>
+#include "wifi.h"
+#include "bluetooth.h"
 
 namespace sistema {
 
@@ -52,6 +54,11 @@ public:
     std::atomic<int> wifi{-1}, bluetooth{-1};
     std::atomic<int> luminosita{-1};   // 0..100, -1 = non regolabile
     std::atomic<bool> pronto{false};   // c'e' qualcosa di nuovo da ridisegnare
+
+    // nomi per le piastrelle del centro di controllo: la rete Wi-Fi collegata e i dispositivi Bluetooth collegati
+    std::wstring ssid() { std::lock_guard<std::mutex> g(mNomi); return nomiWifi; }
+    std::wstring bluetoothNome() { std::lock_guard<std::mutex> g(mNomi); return nomiBt; }
+    int bluetoothQuanti() { std::lock_guard<std::mutex> g(mNomi); return nomiBtQuanti; }
 
     // Lo schermo del dock (il centro di controllo regola la luminosita' di quello su cui sta): un punto al suo centro,
     // x nei 32 bit alti e y nei bassi; scritto dal thread principale, letto da quello della luminosita'
@@ -83,6 +90,8 @@ public:
     }
 
     void rileggi() { daRileggere = true; SetEvent(evento); }
+    // solo i nomi delle piastrelle (Wi-Fi e Bluetooth): leggeri, si possono rileggere anche ogni 2 s col pannello aperto
+    void rileggiNomi() { daNomi = true; SetEvent(evento); }
     // (una richiesta per radio: prima Wi-Fi e Bluetooth avevano un posto solo, e il secondo clic cancellava il primo,
     // R20261121-001738-S6)
     void impostaRadio(int tipo /* 1 Wi-Fi, 3 Bluetooth */, bool acceso) {
@@ -180,9 +189,11 @@ private:
     HANDLE thread = nullptr, evento = nullptr;
     std::atomic<bool> fine{false};
     std::atomic<bool> daRileggere{true};   // lettura completa (radio e monitor): all'avvio, con rileggi() e cambio di schermo
+    std::atomic<bool> daNomi{true};        // solo i nomi delle piastrelle
     std::atomic<int> richiestaWifi{-1}, richiestaBt{-1};
     struct Lum { int v = -1; long long schermo = 0; };
     std::mutex mLum; Lum lum;   // richiesta di luminosita' (v -1 = nessuna)
+    std::mutex mNomi; std::wstring nomiWifi, nomiBt; int nomiBtQuanti = 0;
 
     static DWORD WINAPI lavoro(LPVOID p) {
         Sistema* s = (Sistema*)p;
@@ -196,7 +207,9 @@ private:
             // ognuno il suo: un clic su Wi-Fi o Bluetooth rileggeva anche il monitor (DDC/CI sul bus I2C, 50-300 ms e
             // oltre: il clic dopo aspettava), e un passo della luminosita' rileggeva le radio (revisione di Gemini 2.6)
             const bool tutto = s->daRileggere.exchange(false);
+            const bool nomi = s->daNomi.exchange(false);
             if (tutto || rw >= 0 || rb >= 0) s->radio(rw, rb);
+            if (tutto || nomi) s->leggiNomi();
             if (tutto || rl.v >= 0) s->monitor(rl.v, rl.v >= 0 ? rl.schermo : s->centroSchermo.load());
             s->pronto = true;
         }
@@ -204,6 +217,18 @@ private:
         s->wmi.Reset();
         RoUninitialize();
         return 0;
+    }
+
+    // i nomi delle piastrelle: la rete Wi-Fi collegata e il primo dispositivo Bluetooth collegato
+    void leggiNomi() {
+        std::wstring w = wifi::Wifi::ssidCollegato();
+        std::wstring b;
+        int q = 0;
+        bt::connessi(b, q);
+        std::lock_guard<std::mutex> g(mNomi);
+        nomiWifi = std::move(w);
+        nomiBt = std::move(b);
+        nomiBtQuanti = q;
     }
 
     // legge (e imposta, se le richieste sono 0 o 1: spenta o accesa) le radio Wi-Fi e Bluetooth

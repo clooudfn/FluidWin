@@ -204,6 +204,7 @@ inline auto Motore::preparaVista(int tipo) -> void {
     else if (tipo == P_MIXER) mix.leggi();
     else if (tipo == P_APPUNTI) versioneAppunti = appunti::Cronologia::io().versione;
     else if (tipo == P_WIFI) { wlan.avvia(); wlan.cerca(); wlCercataT = adesso(); copiaWifi(); }   // (il thread parte alla prima apertura)
+    else if (tipo == P_BLUETOOTH) { btLettoT = adesso(); btValido = bt::leggi(btDisp); }
 }
 
 // altezza di tutta la vista (con la testata per quelle interne), mai oltre lo spazio sopra il dock
@@ -216,6 +217,7 @@ inline auto Motore::altezzaVista(int tipo) const -> float {
     else if (tipo == P_MIXER) h = altezzaMixer() + testa;
     else if (tipo == P_APPUNTI) h = altezzaAppunti() + testa;
     else if (tipo == P_WIFI) h = altezzaWifi() + testa;
+    else if (tipo == P_BLUETOOTH) h = altezzaBluetooth() + testa;
     else h = altezzaControllo();
     h = std::min(h, altezzaMassimaP());
     // dock ai lati (solo modalita' corta unita): ogni vista prende tutta l'altezza del vetro del dock (il centro di controllo,
@@ -608,6 +610,7 @@ inline auto Motore::renderPannello() -> bool {
                 else if (interna == P_NOTIFICHE) simboloCampana(c.x, c.y);
                 else if (interna == P_APPUNTI) simboloAppunti(c.x, c.y);
                 else if (interna == P_WIFI) simboloSegnale(c.x, c.y, 4, {ink.r, ink.g, ink.b, ink.a * aSimbolo});
+                else if (interna == P_BLUETOOTH) simboloBluetooth(c.x, c.y);
                 baseVista = D2D1::Matrix3x2F::Identity();
                 dc->SetTransform(baseVista);
             }
@@ -669,6 +672,7 @@ inline auto Motore::disegnaVista(int tipo, float h, bool scuro, D2D1_COLOR_F ink
         else if (tipo == P_MIXER) disegnaMixer(scuro, ink);
         else if (tipo == P_APPUNTI) disegnaAppunti(scuro, ink);
         else if (tipo == P_WIFI) disegnaWifi(scuro, ink);
+        else if (tipo == P_BLUETOOTH) disegnaBluetooth(scuro, ink);
         for (size_t i = n; i < elementi.size(); i++) { elementi[i].r.top += testa; elementi[i].r.bottom += testa; }
     }
     baseVista = D2D1::Matrix3x2F::Identity(); dc->SetTransform(baseVista);
@@ -693,7 +697,7 @@ inline auto Motore::disegnaTesta(int tipo, bool scuro, D2D1_COLOR_F ink) -> void
     // titolo al centro vero della testata (il formato dei titoli e' allineato a sinistra: si misura)
     const std::wstring titolo = tipo == P_SFONDO ? testi::t(L"In background", L"In background") : tipo == P_WIDGET ? L"Widget"
                               : tipo == P_MIXER ? testi::t(L"Mixer", L"Mixer") : tipo == P_APPUNTI ? testi::t(L"Appunti", L"Clipboard") : tipo == P_WIFI ? L"Wi-Fi"
-                              : testi::t(L"Notifiche", L"Notifications");
+                              : tipo == P_BLUETOOTH ? L"Bluetooth" : testi::t(L"Notifiche", L"Notifications");
     const float lt = larghezzaTesto(titolo, fmtTitolo);
     pennello->SetColor(ink);
     scrivi(titolo, fmtTitolo, {std::max(110 * dpi, PW / 2 - lt / 2), ri.top, PW - m, ri.bottom});
@@ -981,6 +985,109 @@ inline auto Motore::disegnaWifi(bool scuro, D2D1_COLOR_F ink) -> void {
     evidenzia(aggiungi(rp, A_WIFI_IMPOSTAZIONI, 0), rp, scuro, 6 * dpi);
     pennello->SetColor(ink);
     scrivi(testi::t(L"Altre impostazioni Wi-Fi", L"More Wi-Fi settings"), fmtVoce, {m, rp.top, PW - m - 16 * dpi, rp.bottom});
+    chevronDestra(PW - m - 4 * dpi, (rp.top + rp.bottom) / 2);
+}
+
+// ---- dispositivi Bluetooth (freccia sulla piastrella Bluetooth; bluetooth.h) ----
+// Come la vista Wi-Fi: riga dell'interruttore, i dispositivi associati (al massimo BT_MAX righe) o un messaggio;
+// in fondo l'associazione di un dispositivo nuovo, che resta alle impostazioni di Windows (PIN e conferme)
+static constexpr float BT_TESTA = 48, BT_RIGA = 50, BT_PIEDE = 52;
+static constexpr int BT_MAX = 8;
+
+// rilegge i dispositivi e adatta l'altezza della vista (una nuova associazione cambia il numero di righe)
+inline auto Motore::aggiornaBt() -> void {
+    btLettoT = adesso();
+    std::vector<bt::Dispositivo> nuovo;
+    const bool valido = bt::leggi(nuovo);
+    if (valido == btValido && nuovo == btDisp) return;
+    btValido = valido;
+    btDisp = std::move(nuovo);
+    const float nuova = altezzaVista(P_BLUETOOTH);
+    if (nuova != PH) { PH = nuova; pAnimazione = true; }
+    pSopra = pPremuto = -1; elementi.clear();
+    pDirty = true;
+}
+
+inline auto Motore::righeBluetooth() const -> int {
+    if (sis.bluetooth != 1 || !btValido || btDisp.empty()) return 0;
+    const float spazio = (altezzaMassimaP() - std::round(TESTA * dpi)) / dpi - 8 - BT_TESTA - BT_PIEDE;
+    const int entrano = std::max(1, (int)std::floor(spazio / BT_RIGA));
+    return std::min({(int)btDisp.size(), BT_MAX, entrano});
+}
+
+inline auto Motore::altezzaBluetooth() const -> float {
+    const int righe = std::max(1, righeBluetooth());   // (un messaggio occupa una riga)
+    const float h = 8 + BT_TESTA + righe * BT_RIGA + BT_PIEDE;
+    return std::min(altezzaMassimaP() - std::round(TESTA * dpi), std::round(h * dpi));
+}
+
+inline auto Motore::disegnaBluetooth(bool scuro, D2D1_COLOR_F ink) -> void {
+    const float m = 16 * dpi;
+    const D2D1_COLOR_F tenue = {ink.r, ink.g, ink.b, ink.a * 0.6f};
+    const D2D1_COLOR_F blu = scuro ? D2D1::ColorF(0.40f, 0.68f, 1.0f, 1) : D2D1::ColorF(0.0f, 0.42f, 0.95f, 1);
+    float y = 8 * dpi;
+    // interruttore del Bluetooth (la stessa radio della piastrella)
+    {
+        const bool acceso = sis.bluetooth == 1;
+        const D2D1_RECT_F r = {m - 6 * dpi, y, PW - m + 6 * dpi, y + BT_TESTA * dpi};
+        evidenzia(aggiungi(r, A_BLUETOOTH_RADIO, 0), r, scuro, 10 * dpi);
+        pennello->SetColor(ink);
+        scrivi(L"Bluetooth", fmtVoce, {m, y, PW - 80 * dpi, y + BT_TESTA * dpi});
+        const float cw = 40 * dpi, ch = 24 * dpi, cx = PW - m - cw, cy = y + (BT_TESTA * dpi - ch) / 2;
+        const double obj = acceso ? 1.0 : 0.0;
+        if (btK < 0) btK = obj;
+        if (btK != obj) { btK += (obj - btK) * (1 - std::exp(-dtFotogramma / 0.05)); if (std::abs(btK - obj) < 0.004) btK = obj; else pAnimazione = true; }
+        const float k = (float)btK;
+        const D2D1_COLOR_F spento = scuro ? D2D1::ColorF(0.30f, 0.30f, 0.32f, 1) : D2D1::ColorF(0.78f, 0.78f, 0.80f, 1);
+        const D2D1_COLOR_F accesoC = D2D1::ColorF(0.0f, 0.478f, 1.0f, 1);
+        pennello->SetColor({spento.r + (accesoC.r - spento.r) * k, spento.g + (accesoC.g - spento.g) * k, spento.b + (accesoC.b - spento.b) * k, 1});
+        dc->FillRoundedRectangle({{cx, cy, cx + cw, cy + ch}, ch / 2, ch / 2}, pennello);
+        pennello->SetColor(D2D1::ColorF(1, 1, 1, 1));
+        const float px = cx + ch / 2 + (cw - ch) * k;
+        dc->FillEllipse({{px, cy + ch / 2}, ch / 2 - 2 * dpi, ch / 2 - 2 * dpi}, pennello);
+        y += BT_TESTA * dpi;
+    }
+    pennello->SetColor(D2D1::ColorF(scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, 0.08f));
+    dc->DrawLine({m, y - 0.5f}, {PW - m, y - 0.5f}, pennello, 1.0f);
+    auto messaggio = [&](const wchar_t* t, Azione a) {
+        const D2D1_RECT_F r = {m - 6 * dpi, y, PW - m + 6 * dpi, y + BT_RIGA * dpi};
+        if (a != A_BLUETOOTH_RADIO) evidenzia(aggiungi(r, a, 0), r, scuro, 10 * dpi);
+        pennello->SetColor(a != A_BLUETOOTH_RADIO ? blu : tenue);
+        scrivi(t, fmtSotto, {m, y, PW - m, y + BT_RIGA * dpi});
+        y += BT_RIGA * dpi;
+    };
+    if (sis.bluetooth != 1) messaggio(testi::t(L"Il Bluetooth è spento", L"Bluetooth is off"), A_BLUETOOTH_RADIO);
+    else if (!btValido) messaggio(testi::t(L"Nessun adattatore Bluetooth", L"No Bluetooth adapter"), A_BLUETOOTH_AGGIUNGI);
+    else if (righeBluetooth() == 0) messaggio(testi::t(L"Nessun dispositivo associato", L"No paired devices"), A_BLUETOOTH_AGGIUNGI);
+    else {
+        const int righe = righeBluetooth();
+        for (size_t i = 0; i < btDisp.size() && (int)i < righe; i++) {
+            const bt::Dispositivo& d = btDisp[i];
+            const D2D1_RECT_F r = {m - 6 * dpi, y, PW - m + 6 * dpi, y + BT_RIGA * dpi};
+            evidenzia(aggiungi(r, A_BLUETOOTH_DISPOSITIVO, (int)i), r, scuro, 10 * dpi);
+            const float cy = y + BT_RIGA * dpi / 2;
+            {
+                D2D1_MATRIX_3X2_F prima; dc->GetTransform(&prima);
+                dc->SetTransform(D2D1::Matrix3x2F::Scale(1.35f, 1.35f, {m + 12 * dpi, cy}) * prima);
+                pennello->SetColor(d.connesso ? blu : ink);
+                simboloBluetooth(m + 12 * dpi, cy);
+                dc->SetTransform(prima);
+            }
+            pennello->SetColor(ink);
+            scrivi(d.nome, fmtVoce, {m + 32 * dpi, y + 7 * dpi, PW - m - 20 * dpi, y + 27 * dpi});
+            pennello->SetColor(d.connesso ? blu : tenue);
+            scrivi(d.connesso ? testi::t(L"Collegato", L"Connected") : testi::t(L"Associato", L"Paired"),
+                  fmtSotto, {m + 32 * dpi, y + 26 * dpi, PW - m - 20 * dpi, y + 43 * dpi});
+            pennello->SetColor({ink.r, ink.g, ink.b, ink.a * 0.45f});   // un dispositivo si apre nelle impostazioni di Windows
+            chevronDestra(PW - m - 4 * dpi, cy);
+            y += BT_RIGA * dpi;
+        }
+    }
+    // in fondo: associare un dispositivo nuovo (PIN e conferme restano alle impostazioni di Windows)
+    const D2D1_RECT_F rp = {m - 6 * dpi, PH - BT_PIEDE * dpi + 6 * dpi, PW - m + 6 * dpi, PH - 8 * dpi};
+    evidenzia(aggiungi(rp, A_BLUETOOTH_AGGIUNGI, 0), rp, scuro, 6 * dpi);
+    pennello->SetColor(ink);
+    scrivi(testi::t(L"Aggiungi un dispositivo", L"Add a device"), fmtVoce, {m, rp.top, PW - m - 16 * dpi, rp.bottom});
     chevronDestra(PW - m - 4 * dpi, (rp.top + rp.bottom) / 2);
 }
 
@@ -1376,8 +1483,10 @@ inline auto Motore::disegnaControllo(bool scuro, D2D1_COLOR_F ink) -> void {
     float y = m + ex * 0.16f;
     // Wi-Fi: interruttore vero se c'e' la scheda; senza (PC col cavo) lo stato della rete, e il clic apre le impostazioni
     const int wf = sis.wifi, bt = sis.bluetooth;
-    if (wf >= 0) piastrella({16 * dpi, y, 16 * dpi + mezzo, y + th}, A_RETE, wf == 1, L"Wi-Fi",
-                            wf == 1 ? (rete == 2 ? nomeRete : testi::t(L"Acceso", L"On")) : testi::t(L"Spento", L"Off"), scuro, ink, 34);   // (34: spazio per la freccia)
+    // il nome della rete collegata, non quello della scheda ("Wi-Fi"): ssidCollegato() in wifi.h
+    std::wstring sottoWifi = testi::t(L"Spento", L"Off");
+    if (wf == 1) { const std::wstring reteOra = sis.ssid(); sottoWifi = reteOra.empty() ? testi::t(L"Acceso", L"On") : reteOra; }
+    if (wf >= 0) piastrella({16 * dpi, y, 16 * dpi + mezzo, y + th}, A_RETE, wf == 1, L"Wi-Fi", sottoWifi, scuro, ink, 34);   // (34: spazio per la freccia)
     else piastrella({16 * dpi, y, 16 * dpi + mezzo, y + th}, A_RETE, rete != 0, rete == 2 ? L"Wi-Fi" : rete == 1 ? L"Ethernet" : testi::t(L"Rete", L"Network"),
                     rete ? testi::t(L"Connessa", L"Connected") : testi::t(L"Non connessa", L"Not connected"), scuro, ink);
     // Con la scheda Wi-Fi: la parte destra della piastrella e' una freccia che apre l'elenco delle reti (come in
@@ -1389,8 +1498,26 @@ inline auto Motore::disegnaControllo(bool scuro, D2D1_COLOR_F ink) -> void {
         pennello->SetColor({ink.r, ink.g, ink.b, ink.a * 0.55f});
         chevronDestra((rf.left + rf.right) / 2 + 1 * dpi, (rf.top + rf.bottom) / 2);
     }
-    piastrella({16 * dpi + mezzo + 10 * dpi, y, PW - 16 * dpi, y + th}, A_BLUETOOTH, bt == 1, L"Bluetooth",
-               bt < 0 ? testi::t(L"Non disponibile", L"Unavailable") : bt == 1 ? testi::t(L"Acceso", L"On") : testi::t(L"Spento", L"Off"), scuro, ink);
+    // Bluetooth: sotto il nome del dispositivo collegato (come Windows 11), o quanti sono; la freccia apre l'elenco
+    std::wstring sottoBt = testi::t(L"Non disponibile", L"Unavailable");
+    if (bt >= 0) {
+        sottoBt = testi::t(L"Spento", L"Off");
+        if (bt == 1) {
+            const int quanti = sis.bluetoothQuanti();
+            if (quanti == 0) sottoBt = testi::t(L"Acceso", L"On");
+            else if (quanti == 1) sottoBt = sis.bluetoothNome();
+            else { wchar_t b[40]; swprintf(b, 40, testi::t(L"%d collegati", L"%d connected"), quanti); sottoBt = b; }
+        }
+    }
+    piastrella({16 * dpi + mezzo + 10 * dpi, y, PW - 16 * dpi, y + th}, A_BLUETOOTH, bt == 1, L"Bluetooth", sottoBt,
+               scuro, ink, bt >= 0 ? 34 : 8);   // (34: spazio per la freccia dei dispositivi)
+    if (bt >= 0) {
+        const D2D1_RECT_F rb = {PW - 16 * dpi - 30 * dpi, y + 6 * dpi, PW - 16 * dpi - 2 * dpi, y + th - 6 * dpi};
+        const int eb = aggiungi(rb, A_BLUETOOTH_RETI, 0);
+        evidenzia(eb, rb, scuro, 8 * dpi);
+        pennello->SetColor({ink.r, ink.g, ink.b, ink.a * 0.55f});
+        chevronDestra((rb.left + rb.right) / 2 + 1 * dpi, (rb.top + rb.bottom) / 2);
+    }
     y += th + tg;
     const bool tScuro = sistema::Sistema::temaScuro();
     piastrella({16 * dpi, y, 16 * dpi + mezzo, y + th}, A_TEMA, tScuro, testi::t(L"Tema scuro", L"Dark theme"), tScuro ? testi::t(L"Attivo", L"On") : testi::t(L"Spento", L"Off"), scuro, ink);
@@ -2465,6 +2592,13 @@ inline auto Motore::eseguiPannello(const Elemento& e) -> void {
         case A_WIFI_SCOLLEGA: wlan.scollega(); scrivi("wifi: scollega"); pDirty = true; break;
         case A_WIFI_IMPOSTAZIONI: chiudiPannello(); apriPagina(L"ms-settings:network-wifi"); break;
         case A_WIFI_PRIVACY: chiudiPannello(); apriPagina(L"ms-settings:privacy-location"); break;
+        // dispositivi Bluetooth: l'elenco e l'interruttore; un dispositivo o "Aggiungi un dispositivo" aprono le
+        // impostazioni di Windows, dove ci sono Connect/Disconnect, Remove device e l'associazione con PIN
+        // (Windows non ha un'API pubblica per collegare un dispositivo)
+        case A_BLUETOOTH_RETI: cambiaVista(P_BLUETOOTH, {(e.r.left + e.r.right) / 2, (e.r.top + e.r.bottom) / 2}); break;
+        case A_BLUETOOTH_RADIO: sis.impostaRadio(3, sis.bluetooth != 1); btLettoT = adesso() - 3; pDirty = true; break;
+        case A_BLUETOOTH_DISPOSITIVO:
+        case A_BLUETOOTH_AGGIUNGI: chiudiPannello(); apriPagina(L"ms-settings:bluetooth"); break;
         case A_LUMINOSITA:   break;
         case A_MIXER_VOL:    break;   // si trascina (procPannello)
         // la riga dell'uscita apre il mixer (volume per uscita e per app)
