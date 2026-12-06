@@ -948,12 +948,15 @@ public:
     }
     // formato dell'ora (0 come Windows, 1 12 ore, 2 24 ore) e parti della data accanto all'ora del notch
     void impostaOrologio(int formato, bool giorno, bool data) {
+        notch.formatoOra(formato);   // (serve anche a tazza e luna per l'ora di fine)
         if (formato == oraFormato && giorno == notchGiorno && data == notchData) return;
         oraFormato = formato; notchGiorno = giorno; notchData = data;
         testoOra.clear();          // (i testi si rifanno nel prossimo aggiornaStato: ora, data e notch)
         aggiornaStato(true);
         dirty = true;
     }
+    // impostazione "Apertura": 0 lenta, 1 normale, 2 veloce
+    void impostaRitardoNotch(int k) { notch.impostaRitardo(k <= 0 ? 450 : k >= 2 ? 150 : 300); }
     // impostazioni del dock: a scomparsa (spento: resta su anche sopra le finestre ingrandite, che restano grandi
     // quanto lo schermo; sotto le app a schermo intero e i giochi si toglie comunque).
     void impostaAutoNascondi(bool si) {

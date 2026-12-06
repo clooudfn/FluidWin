@@ -50,6 +50,7 @@ struct Valori {
     int oraFormato = 0;           // 0 = come Windows, 1 = 12 ore, 2 = 24 ore (notch e ora del dock)
     bool notchGiorno = true;      // giorno della settimana accanto all'ora del notch
     bool notchData = true;        // data (giorno e mese) accanto all'ora del notch
+    int notchRitardo = 1;         // apertura col mouse fermo: 0 lenta (450 ms), 1 normale (300), 2 veloce (150)
     int notchDimensione = 1;      // dimensione del notch: 0 piccolo, 1 normale, 2 grande (issue #48)
     int dockLato = 0;             // bordo del dock: 0 in basso, 1 in alto, 2 a sinistra, 3 a destra (1.3.0, Fase 3; il notch va in basso col dock in alto)
     bool dockAuto = true;         // dock a scomparsa sotto le finestre ingrandite o che lo coprono
@@ -151,6 +152,7 @@ inline void carica() {
     { const DWORD f = leggiDword(L"OraFormato", 0); v.oraFormato = f <= 2 ? (int)f : 0; }
     v.notchGiorno = leggiDword(L"NotchGiorno", 1) != 0;
     v.notchData = leggiDword(L"NotchData", 1) != 0;
+    { const DWORD r = leggiDword(L"NotchRitardo", 1); v.notchRitardo = r <= 2 ? (int)r : 1; }
     { const DWORD n = leggiDword(L"NotchDimensione", 1); v.notchDimensione = n <= 2 ? (int)n : 1; }
     v.dockAuto = leggiDword(L"DockAutoNascosto", 1);
     { const DWORD l = leggiDword(L"DockLato", 0); v.dockLato = l <= 3 ? (int)l : 0; }
@@ -190,6 +192,7 @@ inline void salva() {
     scriviDword(L"WinS", v.winS); scriviDword(L"TastoWin", v.tastoWin); scriviDword(L"Banner", v.banner); scriviDword(L"MenuDestro", v.menuDestro); scriviDword(L"Lingua", (DWORD)v.lingua);
     scriviDword(L"Notch", v.notch); scriviDword(L"OraDock", v.oraDock); scriviDword(L"NotchDimensione", (DWORD)v.notchDimensione);
     scriviDword(L"OraFormato", (DWORD)v.oraFormato); scriviDword(L"NotchGiorno", v.notchGiorno); scriviDword(L"NotchData", v.notchData);
+    scriviDword(L"NotchRitardo", (DWORD)v.notchRitardo);
     scriviDword(L"DockAutoNascosto", v.dockAuto); scriviDword(L"DockLato", (DWORD)v.dockLato);
     scriviDword(L"DockOpacitaTinta", (DWORD)v.dockOpacita); scriviDword(L"DockSfocatura", (DWORD)v.dockSfocatura);
     scriviDword(L"DockSaturazione", (DWORD)v.dockSaturazione); scriviDword(L"DockBordo", (DWORD)v.dockBordo);
@@ -890,6 +893,7 @@ private:
         else if (id >= 130 && id <= 132) valori().angoli = id - 130;   // angoli (1.3.0, Fase 3)
         else if (id >= 140 && id <= 142) valori().notchDimensione = id - 140;   // dimensione del notch (issue #48)
         else if (id >= 145 && id <= 147) valori().oraFormato = id - 145;        // formato dell'ora (come Windows, 12, 24)
+        else if (id >= 148 && id <= 150) valori().notchRitardo = id - 148;      // apertura del notch (lenta, normale, veloce)
         else if (id >= 100 && id < 100 + testi::N_LINGUE) { valori().lingua = id - 100; testi::lingua() = valori().lingua; }
         else if (id < (int)voci.size()) {
             bool& b = valori().*(voci[id].campo); b = !b;
@@ -1423,6 +1427,28 @@ private:
                         v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.22f * (float)e) : D2D1::ColorF(1, 1, 1, 0.95f * (float)e));
                         v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
                     } else if (sopra == 145 + i) {
+                        v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.04f));
+                        v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                    }
+                    v.testo(nomi[i], fCentro, r, inkS);
+                }
+                y += 92 * d;
+            }
+            {   // apertura: quanto il mouse deve restare fermo sul notch prima che si apra
+                const D2D1_RECT_F rn = {L, y, R, y + 86 * d};
+                riquadro(rn, false);
+                v.testo(testi::t(L"Apertura", L"Opening"), fVoce, {rn.left + 16 * d, rn.top + 8 * d, rn.right - 16 * d, rn.top + 36 * d}, inkS);
+                const float x0 = rn.left + 16 * d, larg = rn.right - 16 * d - x0, h = 34 * d, yl = rn.top + 40 * d;
+                v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.08f * (float)e) : D2D1::ColorF(0, 0, 0, 0.06f * (float)e));
+                v.rt->FillRoundedRectangle({{x0, yl, x0 + larg, yl + h}, h / 2, h / 2}, v.pen);
+                const wchar_t* nomi[3] = {testi::t(L"Lenta", L"Slow"), testi::t(L"Normale", L"Normal"), testi::t(L"Veloce", L"Fast")};
+                for (int i = 0; i < 3; i++) {
+                    const D2D1_RECT_F r = {x0 + larg * i / 3 + 3 * d, yl + 3 * d, x0 + larg * (i + 1) / 3 - 3 * d, yl + h - 3 * d};
+                    zone.push_back({r, 148 + i});
+                    if (valori().notchRitardo == i) {
+                        v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.22f * (float)e) : D2D1::ColorF(1, 1, 1, 0.95f * (float)e));
+                        v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                    } else if (sopra == 148 + i) {
                         v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.04f));
                         v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
                     }

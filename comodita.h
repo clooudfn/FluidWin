@@ -28,6 +28,7 @@ struct Stato {
     ULONGLONG svegliaOra = 0, silenzioOra = 0;
     bool sveglioApplicato = false;
     ULONGLONG timerFino = 0, timerDurata = 0;      // timer in corso
+    bool timerInPausa = false; ULONGLONG timerPausa = 0;   // timer fermo in pausa: il resto congelato
     bool timerSuona = false; ULONGLONG suonaFino = 0;   // timer finito: suona
     bool senzaSuono = false;                             // (solo per le prove: finisce senza la sveglia)
 };
@@ -85,10 +86,29 @@ inline void nonDisturbare(ULONGLONG ms) {
     stato().silenzioFino = ms == 0 ? 0 : ms == SEMPRE ? SEMPRE : GetTickCount64() + ms;
     stato().silenzioOra = ms == 0 || ms == SEMPRE ? 0 : oraFra(ms);
 }
+// +ms a "tieni sveglio" / "non disturbare" (solo se sono accesi e non "finche' non lo spengo")
+inline void aggiungiSveglia(ULONGLONG ms) {
+    Stato& s = stato();
+    if (!s.svegliaFino || s.svegliaFino == SEMPRE) return;
+    s.svegliaFino += ms;
+    s.svegliaOra = oraFra(s.svegliaFino - GetTickCount64());
+}
+inline void aggiungiSilenzio(ULONGLONG ms) {
+    Stato& s = stato();
+    if (!s.silenzioFino || s.silenzioFino == SEMPRE) return;
+    s.silenzioFino += ms;
+    s.silenzioOra = oraFra(s.silenzioFino - GetTickCount64());
+}
 
-inline bool timerAttivo() { return stato().timerFino != 0; }
+inline bool timerAttivo() { return stato().timerFino != 0 || stato().timerInPausa; }
+inline bool timerInPausa() { return stato().timerInPausa; }
 inline bool timerSuona() { return stato().timerSuona; }
-inline ULONGLONG timerResto() { const ULONGLONG t = GetTickCount64(), f = stato().timerFino; return f > t ? f - t : 0; }
+inline ULONGLONG timerResto() {
+    const Stato& s = stato();
+    if (s.timerInPausa) return s.timerPausa;
+    const ULONGLONG t = GetTickCount64(), f = s.timerFino;
+    return f > t ? f - t : 0;
+}
 inline double timerAvanzamento() { const Stato& s = stato(); return s.timerDurata ? 1.0 - (double)timerResto() / s.timerDurata : 0; }
 
 inline void silenziaTimer() {
@@ -96,9 +116,27 @@ inline void silenziaTimer() {
     stato().timerSuona = false;
     PlaySoundW(nullptr, nullptr, 0);
 }
-inline void avviaTimer(ULONGLONG ms) { silenziaTimer(); stato().timerDurata = ms; stato().timerFino = ms ? GetTickCount64() + ms : 0; }
-inline void fermaTimer() { stato().timerFino = 0; silenziaTimer(); }
-inline void aggiungiTimer(ULONGLONG ms) { if (stato().timerFino) { stato().timerFino += ms; stato().timerDurata += ms; } }
+inline void avviaTimer(ULONGLONG ms) { silenziaTimer(); stato().timerInPausa = false; stato().timerDurata = ms; stato().timerFino = ms ? GetTickCount64() + ms : 0; }
+inline void fermaTimer() { stato().timerFino = 0; stato().timerInPausa = false; silenziaTimer(); }
+inline void aggiungiTimer(ULONGLONG ms) {
+    Stato& s = stato();
+    if (s.timerInPausa) { s.timerPausa += ms; s.timerDurata += ms; }
+    else if (s.timerFino) { s.timerFino += ms; s.timerDurata += ms; }
+}
+// pausa e ripresa (il resto si congela e riparte da li')
+inline void pausaTimer() {
+    Stato& s = stato();
+    if (!s.timerFino || s.timerInPausa) return;
+    s.timerPausa = timerResto();
+    s.timerFino = 0;
+    s.timerInPausa = true;
+}
+inline void riprendiTimer() {
+    Stato& s = stato();
+    if (!s.timerInPausa) return;
+    s.timerFino = GetTickCount64() + s.timerPausa;
+    s.timerInPausa = false;
+}
 
 // "4:32" o "1:04:32"
 inline std::wstring durata(ULONGLONG ms) {

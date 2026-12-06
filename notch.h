@@ -147,6 +147,16 @@ public:
     bool basso = false;
     void inBasso(bool b) { if (b != basso) { basso = b; ridisegna(); } }
 
+    // impostazione "Apertura": quanto il mouse deve restare fermo (150, 300 o 450 ms)
+    void impostaRitardo(int ms) { ritardoMs = std::clamp(ms, 50, 1000); }
+    // formato dell'ora scelto nelle impostazioni (0 come Windows, 1 12 ore, 2 24 ore): serve alle scadenze di tazza e luna
+    void formatoOra(int f) {
+        f = std::clamp(f, 0, 2);
+        if (f == oraFormato) return;
+        oraFormato = f;
+        if (scena == SVEGLIO || scena == SILENZIO) ridisegna();
+    }
+
     // musica e timer per la capsula del dock (notch a scomparsa)
     const musica::Brano& musicaOra() const { return brano; }
     // tasti della musica dalla capsula del dock: 0 indietro, 1 play/pausa, 2 avanti
@@ -201,7 +211,7 @@ public:
     }
 
 private:
-    enum Scena { ORA, MUSICA, APERTO, VOLUME, NOTIFICA, AVVISO, TIMER, SUONA, SCAFFALE, TIMER_APERTO };
+    enum Scena { ORA, MUSICA, APERTO, VOLUME, NOTIFICA, AVVISO, TIMER, SUONA, SCAFFALE, TIMER_APERTO, SVEGLIO, SILENZIO };
     enum Bordo { CLASSICO, MAREA, ECO, VELO };
     static constexpr double DURATA_ECO = 0.78;
     double tOnda = 0;
@@ -228,6 +238,7 @@ private:
     RECT schermo{};
     float dpi = 1, fDpi = 0, dpiSchermo = 1, grandezza = 1;   // dpi: scala dello schermo (dpiSchermo) per la dimensione scelta
     std::wstring testoOra, testoGiorno;
+    int oraFormato = 0;   // 0 come Windows, 1 12 ore, 2 24 ore (per le scadenze di tazza e luna)
     const wchar_t *fontTesto = L"Segoe UI Variable Text", *fontTitoli = L"Segoe UI Variable Display";
     IDWriteTextFormat *fOra = nullptr, *fGiorno = nullptr, *fTitolo = nullptr, *fPiccolo = nullptr, *fTesto = nullptr, *fNumero = nullptr, *fGrande = nullptr;
     float lo = 0, lg = 0, largoOra = 0, largoOraSola = 0;   // larghezze di ora, giorno e del notch a riposo (con la sola ora)
@@ -280,6 +291,9 @@ private:
     bool sopra = false, cliccabileOra = false;
     int attesa = 0, fuori = 0, pulsanteSopra = -1;
     bool sopraX = false, mouseDentro = false;
+    int ritardoMs = 300;   // quanto resta fermo il mouse prima che il notch si apra (impostazione "Apertura")
+    bool sopraTazza = false, sopraLuna = false;   // mouse sul simbolo della tazza o della luna (a riposo)
+    double tSegnoAperto = 0;                      // un clic sul loro riquadro lo tiene aperto 4 s (touch)
     ULONGLONG tCima = 0;
     HWND fgCima = nullptr;
     bool giuCima = false;
@@ -345,8 +359,14 @@ private:
         if (comodita::timerSuona()) return SUONA;
         if (notificaAttiva) return NOTIFICA;
         if (trascinoSopra || (abilitato ? t < fineScaffale : !scaffale.empty())) return SCAFFALE;
-        // col mouse sopra (solo col notch fisso): il timer grande (+1 min e stop), lo scaffale, la musica aperta
+        // col mouse sopra (solo col notch fisso): il timer grande (+1 min, pausa e stop), lo scaffale, la musica aperta
         const bool sv = sopraVale();
+        // tazza e luna: col mouse fermo sul loro simbolo si apre il loro riquadro con le azioni (come il timer).
+        // Il clic su quei riquadri lo tiene aperto 4 s anche col dito (touch), che non ha un vero "sopra"
+        const bool tazzaOra = comodita::sveglio() && (sopraTazza || (scena == SVEGLIO && (sv || t < tSegnoAperto)));
+        if (tazzaOra) return SVEGLIO;
+        const bool lunaOra = comodita::silenzio() && (sopraLuna || (scena == SILENZIO && (sv || t < tSegnoAperto)));
+        if (lunaOra) return SILENZIO;
         if (sv && comodita::timerAttivo()) return TIMER_APERTO;
         if (sv && !scaffale.empty()) return SCAFFALE;
         if (sv && brano.c && (brano.suona || !brano.titolo.empty())) return APERTO;   // (sessione finita e senza titolo: niente player)
@@ -388,10 +408,12 @@ private:
             case VOLUME:   w = 292 * d; h = 32 * d; R = 14 * d; break;
             case NOTIFICA: w = 372 * d; h = 78 * d; R = 26 * d; break;
             case SCAFFALE: w = 372 * d; h = 96 * d; R = 26 * d; break;
+            case SVEGLIO:  // tazza e luna: riquadro con lo stato e i tasti (+1 ora, spegni)
+            case SILENZIO: w = 372 * d; h = 60 * d; R = 24 * d; break;
             // avviso: largo quanto simbolo e testo con un margine uguale ai due lati (vedi AVVISO in disegna)
             case AVVISO:   w = std::clamp(larghezzaAvviso + (AV_SIMBOLO + AV_SPAZIO + 2 * AV_MARGINE) * d, 150 * d, 372 * d); h = 32 * d; R = 14 * d; break;
             case TIMER:    w = largoOra + 104 * d + 2 * puntiW() + 2 * segniW(); h = 22 * d; R = 9 * d; break;
-            case TIMER_APERTO: w = 312 * d; h = 60 * d; R = 24 * d; break;
+            case TIMER_APERTO: w = 372 * d; h = 60 * d; R = 24 * d; break;
             case SUONA:    w = 300 * d; h = 42 * d; R = 20 * d; break;
             default:       w = lg > 0 ? largoOra : largoOraSola; h = 22 * d; R = 9 * d;   // (senza data: solo l'ora, notch stretto)
                            {   // posto per scaffale e tazzina (a sinistra) e luna (a destra), uguale ai due lati: l'ora resta al centro
@@ -545,19 +567,27 @@ private:
         RECT largo = {c.left - m, c.top, c.right + m, c.bottom + m};
         if (basso) largo = {c.left - m, c.top - m, c.right + m, c.bottom};   // (in basso si allarga verso l'alto)
         const bool dentro = (giu && PtInRect(&largo, p) != FALSE) || trascinaBarra;   // (salito sopra il bordo: mai; trascinando la barra: sempre)
-        // col mouse fermo sopra per un attimo (senza tasti: non mentre si trascina una finestra) si apre
+        // col mouse fermo sopra per un attimo (senza tasti: non mentre si trascina una finestra) si apre.
+        // Quanto: impostazione "Apertura" (lenta 450, normale 300, veloce 150 ms; un giro e' 50 ms)
         if (!sopra) {
             attesa = dentro && !tasti ? attesa + 1 : 0;
-            if (attesa >= 6) { sopra = true; fuori = 0; bersagli(); }
+            if (attesa >= std::max(1, (ritardoMs + 49) / 50)) { sopra = true; fuori = 0; bersagli(); }
         } else {
             fuori = dentro ? 0 : fuori + 1;
             if (fuori >= 5) { sopra = false; attesa = 0; bersagli(); }
         }
         // tasto sotto il mouse (aperto) e x della notifica
         const POINT pc = {p.x - posX(), p.y - yFin() - (int)scesa(scena)};   // (coordinate dei contenuti)
-        const int ps = scena == APERTO ? pulsante(pc.x, pc.y) : scena == TIMER_APERTO ? tastoTimerIn(pc.x, pc.y) : -1;
+        const int ps = scena == APERTO ? pulsante(pc.x, pc.y)
+                     : scena == TIMER_APERTO ? tastoTimerIn(pc.x, pc.y)
+                     : (scena == SVEGLIO || scena == SILENZIO) ? tastoSegnoIn(pc.x, pc.y) : -1;
         const bool sx = scena == NOTIFICA && dentro && sullaX(pc.x, pc.y);
         if (ps != pulsanteSopra || sx != sopraX || dentro != mouseDentro) { pulsanteSopra = ps; sopraX = sx; mouseDentro = dentro; ridisegnare = true; }
+        // tazza e luna a riposo: il mouse sul loro simbolo apre il loro riquadro (vedi scenaVoluta)
+        const bool riposo = aRiposo(scena);
+        const bool tazza = riposo && dentro && comodita::sveglio() && segnoSotto(true, pc.x, pc.y);
+        const bool luna = riposo && dentro && comodita::silenzio() && segnoSotto(false, pc.x, pc.y);
+        if (tazza != sopraTazza || luna != sopraLuna) { sopraTazza = tazza; sopraLuna = luna; bersagli(); }
         // scadenze: volume e notifica (ferma finche' c'e' sopra il mouse)
         // (i 5,5 s contano solo mentre la notifica si vede: coperta da una scena piu' importante, per esempio la sveglia
         // del timer, il tempo si ferma. Prima poteva scadere senza essere mai comparsa, R20261121-002056-S5)
@@ -607,16 +637,35 @@ private:
         const float a = L + 100 * d, b = L + w - 22 * d, cx = (a + b) / 2;
         return {cx + (i - 1) * 46 * d, 72 * d};
     }
-    // timer aperto: 0 +1 min, 1 stop
+    // timer aperto: 0 +1 min, 1 pausa/riprendi, 2 stop
     D2D1_RECT_F tastoTimer(int i) const {
         float w, h, R; misura(TIMER_APERTO, w, h, R);
         const float L = sinistra(TIMER_APERTO), d = dpi, cy = h / 2;
-        if (i == 1) return {L + w - 54 * d, cy - 17 * d, L + w - 20 * d, cy + 17 * d};
-        return {L + w - 124 * d, cy - 15 * d, L + w - 62 * d, cy + 15 * d};
+        if (i == 2) return {L + w - 54 * d, cy - 17 * d, L + w - 20 * d, cy + 17 * d};
+        if (i == 1) return {L + w - 105 * d, cy - 17 * d, L + w - 71 * d, cy + 17 * d};
+        return {L + w - 186 * d, cy - 15 * d, L + w - 124 * d, cy + 15 * d};
     }
     int tastoTimerIn(int x, int y) const {
-        for (int i = 0; i < 2; i++) { const D2D1_RECT_F r = tastoTimer(i); if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return i; }
+        for (int i = 0; i < 3; i++) { const D2D1_RECT_F r = tastoTimer(i); if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return i; }
         return -1;
+    }
+
+    // tazza e luna: 0 +1 ora (solo se a tempo), 1 spegni
+    D2D1_RECT_F tastoSegno(int i) const {
+        float w, h, R; misura(SVEGLIO, w, h, R);
+        const float L = sinistra(SVEGLIO), d = dpi, cy = h / 2;
+        if (i == 1) return {L + w - 54 * d, cy - 17 * d, L + w - 20 * d, cy + 17 * d};
+        return {L + w - 186 * d, cy - 15 * d, L + w - 124 * d, cy + 15 * d};
+    }
+    // true se la tazza (o la luna) e' accesa a tempo (non "finche' non la spengo")
+    bool segnoATempo(bool tazza) const {
+        const ULONGLONG f = tazza ? comodita::stato().svegliaFino : comodita::stato().silenzioFino;
+        return f && f != comodita::SEMPRE;
+    }
+    int tastoSegnoIn(int x, int y) const {
+        if (segnoATempo(scena == SVEGLIO)) { const D2D1_RECT_F r = tastoSegno(0); if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return 0; }
+        const D2D1_RECT_F r = tastoSegno(1);
+        return (x >= r.left && x < r.right && y >= r.top && y < r.bottom) ? 1 : -1;
     }
 
     int pulsante(int x, int y) const {
@@ -640,10 +689,20 @@ private:
             return;
         }
         if (scena == SUONA) { comodita::silenziaTimer(); bersagli(); return; }   // clic: la sveglia smette
-        if (scena == TIMER_APERTO) {   // +1 min o stop; altrove sul timer non succede niente (prima apriva le notifiche)
+        if (scena == TIMER_APERTO) {   // +1 min, pausa/riprendi o stop
             const int b = tastoTimerIn(x, y);
             if (b == 0) comodita::aggiungiTimer(60000);
-            else if (b == 1) { comodita::fermaTimer(); sopra = false; }
+            else if (b == 1) { if (comodita::timerInPausa()) comodita::riprendiTimer(); else comodita::pausaTimer(); }
+            else if (b == 2) { comodita::fermaTimer(); sopra = false; }
+            bersagli(); ridisegna();
+            return;
+        }
+        if (scena == SVEGLIO || scena == SILENZIO) {   // +1 ora o spegni
+            const bool tazza = scena == SVEGLIO;
+            const int b = tastoSegnoIn(x, y);
+            if (b == 0) { if (tazza) comodita::aggiungiSveglia(3600000); else comodita::aggiungiSilenzio(3600000); }
+            else if (b == 1) { if (tazza) comodita::tieniSveglio(0); else comodita::nonDisturbare(0); }
+            tSegnoAperto = adesso() + 4;   // (touch: resta aperto un attimo, il dito non ha un "sopra")
             bersagli(); ridisegna();
             return;
         }
@@ -1020,6 +1079,15 @@ private:
             rt->SetTransform(base);
         }
     }
+    // il punto dei contenuti e' sul simbolo della tazza (o della luna)? Stessa posizione di segni()
+    bool segnoSotto(bool tazza, int x, int y) const {
+        float w, h, R; misura(scena, w, h, R);
+        const float d = dpi;
+        const float Lv = (W2 - (float)mw.x) / 2, Rv = Lv + (float)mw.x;
+        const float cx = tazza ? Lv + (scena == ORA && !scaffale.empty() ? 46 : 17) * d : Rv - 17 * d - puntiW();
+        return std::hypot((float)x - cx, (float)y - h / 2) <= 15 * d;
+    }
+
     void contenutoScena(int s, float a) {
         if (a <= 0.001f) return;
         float w, h, R; misura(s, w, h, R);
@@ -1054,6 +1122,8 @@ private:
                 break;
             }
             case APERTO: aperto(L, w, h, a); break;
+            case SVEGLIO: scenaSegno(true, L, w, h, a); break;
+            case SILENZIO: scenaSegno(false, L, w, h, a); break;
             case SCAFFALE: scaffaleScena(L, w, h, a); break;
             case TIMER: {   // ora al centro, anello del timer a sinistra e il tempo che resta a destra, in arancio
                 ora(L, w, h, a);
@@ -1065,21 +1135,31 @@ private:
                 rt->DrawText(r.c_str(), (UINT32)r.size(), fNumero, {L + w - 70 * d + (1 - e) * 12 * d, 0, L + w - 14 * d + (1 - e) * 12 * d, h}, pen, D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 break;
             }
-            case TIMER_APERTO: {   // timer grande: anello, tempo che resta, +1 min, stop
+            case TIMER_APERTO: {   // timer grande: anello, tempo che resta, +1 min, pausa/riprendi, stop
                 const float cy = h / 2, ka = (float)std::clamp((adesso() - tScena - 0.06) / 0.3, 0.0, 1.0);
                 const float e = ka * ka * (3 - 2 * ka);
                 anello(L + 34 * d, cy, (8 + 6 * e) * d, (float)comodita::timerAvanzamento(), a);
                 colore(1.0f, 0.62f, 0.04f, a);
                 const std::wstring r = comodita::durata(comodita::timerResto());
-                rt->DrawText(r.c_str(), (UINT32)r.size(), fGrande, {L + 60 * d + (1 - e) * 10 * d, 0, L + w - 126 * d, h}, pen, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-                const D2D1_RECT_F rp = tastoTimer(0), rs = tastoTimer(1);
+                rt->DrawText(r.c_str(), (UINT32)r.size(), fGrande, {L + 60 * d + (1 - e) * 10 * d, 0, L + w - 196 * d, h}, pen, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                const D2D1_RECT_F rp = tastoTimer(0), rq = tastoTimer(1), rs = tastoTimer(2);
                 colore(1, 1, 1, (pulsanteSopra == 0 ? 0.24f : 0.14f) * a);
                 rt->FillRoundedRectangle({rp, 15 * d, 15 * d}, pen);
                 const DWRITE_TEXT_ALIGNMENT al = fPiccolo->GetTextAlignment();
                 fPiccolo->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                 scrivi(testi::t(L"+1 min", L"+1 min"), fPiccolo, rp, a);
                 fPiccolo->SetTextAlignment(al);
-                colore(1.0f, 0.42f, 0.32f, (pulsanteSopra == 1 ? 1.0f : 0.85f) * a);
+                // pausa/riprendi: cerchio chiaro, due barrette o il triangolo del play
+                const D2D1_POINT_2F cp = {(rq.left + rq.right) / 2, cy};
+                colore(1, 1, 1, (pulsanteSopra == 1 ? 0.26f : 0.16f) * a);
+                rt->FillEllipse({cp, 17 * d, 17 * d}, pen);
+                colore(1, 1, 1, a);
+                if (comodita::timerInPausa()) triangolo(cp.x - 4 * d, cp.y, 11 * d, 12 * d);
+                else {
+                    rt->FillRoundedRectangle({{cp.x - 5 * d, cp.y - 7 * d, cp.x - 1.5f * d, cp.y + 7 * d}, 1.0f * d, 1.0f * d}, pen);
+                    rt->FillRoundedRectangle({{cp.x + 1.5f * d, cp.y - 7 * d, cp.x + 5 * d, cp.y + 7 * d}, 1.0f * d, 1.0f * d}, pen);
+                }
+                colore(1.0f, 0.42f, 0.32f, (pulsanteSopra == 2 ? 1.0f : 0.85f) * a);
                 rt->FillEllipse({{(rs.left + rs.right) / 2, cy}, 17 * d, 17 * d}, pen);
                 colore(1, 1, 1, a);
                 rt->FillRoundedRectangle({{(rs.left + rs.right) / 2 - 5 * d, cy - 5 * d, (rs.left + rs.right) / 2 + 5 * d, cy + 5 * d}, 1.5f * d, 1.5f * d}, pen);
@@ -1566,6 +1646,54 @@ private:
         if (f <= 0.002f) return;
         colore(1, 1, 1, 0.92f * a);
         rt->FillRoundedRectangle({{x, y - h / 2, x + std::max(h, largo * f), y + h / 2}, h / 2, h / 2}, pen);
+    }
+
+    // tazza (tieni sveglio) e luna (non disturbare) aperti: simbolo, stato e tasti +1 ora / spegni
+    void scenaSegno(bool tazza, float L, float w, float h, float a) {
+        const float d = dpi, cy = h / 2;
+        const D2D1_POINT_2F c = {L + 34 * d, cy};
+        rt->SetTransform(D2D1::Matrix3x2F::Scale(1.7f, 1.7f, c) * base);
+        if (tazza) tazzina(c.x, c.y, a); else lunetta(c.x, c.y, a);
+        rt->SetTransform(base);
+        const float tx = L + 64 * d, tr = L + w - 198 * d;
+        scrivi(tazza ? testi::t(L"Tieni sveglio", L"Keep awake") : testi::t(L"Non disturbare", L"Do not disturb"), fTitolo, {tx, 9 * d, tr, 29 * d}, a);
+        scrivi(scadenzaSegno(tazza), fPiccolo, {tx, 29 * d, tr, 49 * d}, 0.62f * a);
+        if (segnoATempo(tazza)) {
+            const D2D1_RECT_F rp = tastoSegno(0);
+            colore(1, 1, 1, (pulsanteSopra == 0 ? 0.24f : 0.14f) * a);
+            rt->FillRoundedRectangle({rp, 15 * d, 15 * d}, pen);
+            const DWRITE_TEXT_ALIGNMENT al = fPiccolo->GetTextAlignment();
+            fPiccolo->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            scrivi(testi::t(L"+1 ora", L"+1 hour"), fPiccolo, rp, a);
+            fPiccolo->SetTextAlignment(al);
+        }
+        const D2D1_RECT_F rs = tastoSegno(1);
+        colore(1.0f, 0.42f, 0.32f, (pulsanteSopra == 1 ? 1.0f : 0.85f) * a);
+        rt->FillEllipse({{(rs.left + rs.right) / 2, cy}, 17 * d, 17 * d}, pen);
+        spegniSimbolo((rs.left + rs.right) / 2, cy, a);
+    }
+
+    // "Fino alle 22:30" o "Finché non lo spengo", nel formato dell'ora scelto
+    std::wstring scadenzaSegno(bool tazza) const {
+        const ULONGLONG ft = tazza ? comodita::stato().svegliaOra : comodita::stato().silenzioOra;
+        if (!ft) return testi::t(L"Finché non lo spengo", L"Until I turn it off");
+        FILETIME f{}, loc{};
+        f.dwLowDateTime = (DWORD)ft; f.dwHighDateTime = (DWORD)(ft >> 32);
+        SYSTEMTIME st{};
+        if (!FileTimeToLocalFileTime(&f, &loc) || !FileTimeToSystemTime(&loc, &st)) return L"";
+        wchar_t b[64] = L"";
+        if (oraFormato == 2) GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, L"HH:mm", b, 64);
+        else if (oraFormato == 1) GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, L"h:mm tt", b, 64);
+        else GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, b, 64);
+        return std::wstring(testi::t(L"Fino alle ", L"Until ")) + b;
+    }
+
+    // simbolo di spegnimento: cerchio e asta (come il tasto di accensione)
+    void spegniSimbolo(float cx, float cy, float a) {
+        const float d = dpi;
+        colore(1, 1, 1, a);
+        rt->DrawEllipse({{cx, cy + 1.5f * d}, 5.0f * d, 5.0f * d}, pen, 1.6f * d);
+        rt->DrawLine({cx, cy - 6.5f * d}, {cx, cy + 1.5f * d}, pen, 1.9f * d);
     }
 
     void aperto(float L, float w, float h, float a) {
