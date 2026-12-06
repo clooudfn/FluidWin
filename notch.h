@@ -230,7 +230,7 @@ private:
     std::wstring testoOra, testoGiorno;
     const wchar_t *fontTesto = L"Segoe UI Variable Text", *fontTitoli = L"Segoe UI Variable Display";
     IDWriteTextFormat *fOra = nullptr, *fGiorno = nullptr, *fTitolo = nullptr, *fPiccolo = nullptr, *fTesto = nullptr, *fNumero = nullptr, *fGrande = nullptr;
-    float lo = 0, lg = 0, largoOra = 0;   // larghezze di ora, giorno e del notch a riposo
+    float lo = 0, lg = 0, largoOra = 0, largoOraSola = 0;   // larghezze di ora, giorno e del notch a riposo (con la sola ora)
 
     // superficie: DIB fisso con il suo render target software
     HDC mem = nullptr; HBITMAP dib = nullptr; HGDIOBJ vecchio = nullptr;
@@ -393,7 +393,7 @@ private:
             case TIMER:    w = largoOra + 104 * d + 2 * puntiW() + 2 * segniW(); h = 22 * d; R = 9 * d; break;
             case TIMER_APERTO: w = 312 * d; h = 60 * d; R = 24 * d; break;
             case SUONA:    w = 300 * d; h = 42 * d; R = 20 * d; break;
-            default:       w = largoOra; h = 22 * d; R = 9 * d;
+            default:       w = lg > 0 ? largoOra : largoOraSola; h = 22 * d; R = 9 * d;   // (senza data: solo l'ora, notch stretto)
                            {   // posto per scaffale e tazzina (a sinistra) e luna (a destra), uguale ai due lati: l'ora resta al centro
                                const float sx = (!scaffale.empty() ? 36 * d : 0) + (segnoSveglio ? 22 * d : 0), dx = (segnoSilenzio ? 22 * d : 0) + puntiW();
                                w += 2 * std::max(sx, dx);
@@ -736,6 +736,7 @@ private:
         if (!fOra || !fGiorno) return;
         lo = larghezza(testoOra, fOra); lg = larghezza(testoGiorno, fGiorno);
         largoOra = std::round(std::max(200 * dpi, lo + 7 * dpi + lg + 48 * dpi));
+        largoOraSola = std::round(lo + 48 * dpi);   // (giorno e data spenti: il notch si stringe sull'ora)
     }
 
     static float larghezza(const std::wstring& s, IDWriteTextFormat* f) {
@@ -1110,7 +1111,7 @@ private:
             }
             return base;
         };
-        const float spazio = std::round(7 * dpi);
+        const float spazio = lg > 0 ? std::round(7 * dpi) : 0.0f;
         const float xt = std::round(L + (w - (lo + spazio + lg)) / 2);
         float altoOra = 0, altoGiorno = 0;
         const float bOra = lineaBase(fOra, testoOra, altoOra), bGiorno = lineaBase(fGiorno, testoGiorno, altoGiorno);
@@ -1119,6 +1120,7 @@ private:
         scrivi(testoOra, fOra, {xt, yOra, xt + lo + 2, yOra + altoOra}, a);
         const float xg = xt + lo + spazio;
         scrivi(testoGiorno, fGiorno, {xg, yGiorno, xg + lg + 2, yGiorno + altoGiorno}, 0.66f * a);
+        if (lg <= 0) return;   // (senza data niente linea sotto)
         colore(1, 1, 1, 0.38f * a);
         rt->DrawLine({xg, baseOra + 0.5f}, {xg + lg, baseOra + 0.5f}, pen, 1.0f);
     }

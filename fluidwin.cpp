@@ -4473,7 +4473,8 @@ static void applicaImpostazioni() {
     gTastoWin = v.tastoWin;
     gBanner.accendi(v.banner);
     gMenuDestro = v.menuDestro;
-    if (gDockOk) { gDock.impostaNotch(v.notch); gDock.impostaDimensioneNotch(v.notchDimensione); gDock.impostaOraNelDock(v.oraDock); gDock.impostaLato(v.dockLato); }
+    if (gDockOk) { gDock.impostaNotch(v.notch); gDock.impostaDimensioneNotch(v.notchDimensione); gDock.impostaOraNelDock(v.oraDock); gDock.impostaLato(v.dockLato);
+                   gDock.impostaOrologio(v.oraFormato, v.notchGiorno, v.notchData); }
     // angoli di FluidWin (raggio.h): le finestre di vetro aperte cambiano subito, le altre nascono gia' cosi'
     if (raggio::stile() != v.angoli) {
         raggio::stile() = v.angoli;

@@ -47,6 +47,9 @@ struct Valori {
     bool menuDestro = true;       // menu del tasto destro di FluidWin su desktop ed Esplora file (destro.h)
     bool notch = true;            // il notch in alto al centro sempre visibile (spento: a scomparsa, scende solo per volume, notifiche e avvisi; musica e timer nel dock)
     bool oraDock = false;         // ora e data in fondo al dock, dopo il centro di controllo
+    int oraFormato = 0;           // 0 = come Windows, 1 = 12 ore, 2 = 24 ore (notch e ora del dock)
+    bool notchGiorno = true;      // giorno della settimana accanto all'ora del notch
+    bool notchData = true;        // data (giorno e mese) accanto all'ora del notch
     int notchDimensione = 1;      // dimensione del notch: 0 piccolo, 1 normale, 2 grande (issue #48)
     int dockLato = 0;             // bordo del dock: 0 in basso, 1 in alto, 2 a sinistra, 3 a destra (1.3.0, Fase 3; il notch va in basso col dock in alto)
     bool dockAuto = true;         // dock a scomparsa sotto le finestre ingrandite o che lo coprono
@@ -145,6 +148,9 @@ inline void carica() {
     v.ridotteAltTab = leggiDword(L"PanoramicaRidotte", 1);
     v.winS = leggiDword(L"WinS", 1); v.tastoWin = leggiDword(L"TastoWin", 1); v.banner = leggiDword(L"Banner", 0); v.menuDestro = leggiDword(L"MenuDestro", 1);
     v.notch = leggiDword(L"Notch", 1); v.oraDock = leggiDword(L"OraDock", 0);
+    { const DWORD f = leggiDword(L"OraFormato", 0); v.oraFormato = f <= 2 ? (int)f : 0; }
+    v.notchGiorno = leggiDword(L"NotchGiorno", 1) != 0;
+    v.notchData = leggiDword(L"NotchData", 1) != 0;
     { const DWORD n = leggiDword(L"NotchDimensione", 1); v.notchDimensione = n <= 2 ? (int)n : 1; }
     v.dockAuto = leggiDword(L"DockAutoNascosto", 1);
     { const DWORD l = leggiDword(L"DockLato", 0); v.dockLato = l <= 3 ? (int)l : 0; }
@@ -183,6 +189,7 @@ inline void salva() {
     scriviDword(L"PanoramicaRidotte", v.ridotteAltTab);
     scriviDword(L"WinS", v.winS); scriviDword(L"TastoWin", v.tastoWin); scriviDword(L"Banner", v.banner); scriviDword(L"MenuDestro", v.menuDestro); scriviDword(L"Lingua", (DWORD)v.lingua);
     scriviDword(L"Notch", v.notch); scriviDword(L"OraDock", v.oraDock); scriviDword(L"NotchDimensione", (DWORD)v.notchDimensione);
+    scriviDword(L"OraFormato", (DWORD)v.oraFormato); scriviDword(L"NotchGiorno", v.notchGiorno); scriviDword(L"NotchData", v.notchData);
     scriviDword(L"DockAutoNascosto", v.dockAuto); scriviDword(L"DockLato", (DWORD)v.dockLato);
     scriviDword(L"DockOpacitaTinta", (DWORD)v.dockOpacita); scriviDword(L"DockSfocatura", (DWORD)v.dockSfocatura);
     scriviDword(L"DockSaturazione", (DWORD)v.dockSaturazione); scriviDword(L"DockBordo", (DWORD)v.dockBordo);
@@ -562,6 +569,10 @@ private:
          L"Escono dal notch, con il numero sulle icone del dock", L"They come out of the notch, with badges on the dock", &Valori::banner, S_NOTCH},
         {L"Volume nel notch", L"Volume in the notch",
          L"I tasti del volume mostrano il livello nel notch", L"The volume keys show the level in the notch", &Valori::volume, S_NOTCH},
+        {L"Giorno della settimana", L"Weekday",
+         L"Accanto all'ora del notch, per esempio domenica", L"Next to the notch's time, for example Sunday", &Valori::notchGiorno, S_NOTCH},
+        {L"Data", L"Date",
+         L"Giorno e mese accanto all'ora del notch", L"Day and month next to the notch's time", &Valori::notchData, S_NOTCH},
         {L"Il tasto Win apre le app", L"Win key opens the launcher",
          L"Al posto del menu Start di Windows", L"Instead of the Windows Start menu", &Valori::tastoWin, S_TASTIERA},
         {L"Alt+Tab apre la panoramica", L"Alt+Tab opens the overview",
@@ -878,6 +889,7 @@ private:
         if (id == 120 || id == 121) valori().riduzione = id - 120;   // stile della riduzione a icona (1.3.0)
         else if (id >= 130 && id <= 132) valori().angoli = id - 130;   // angoli (1.3.0, Fase 3)
         else if (id >= 140 && id <= 142) valori().notchDimensione = id - 140;   // dimensione del notch (issue #48)
+        else if (id >= 145 && id <= 147) valori().oraFormato = id - 145;        // formato dell'ora (come Windows, 12, 24)
         else if (id >= 100 && id < 100 + testi::N_LINGUE) { valori().lingua = id - 100; testi::lingua() = valori().lingua; }
         else if (id < (int)voci.size()) {
             bool& b = valori().*(voci[id].campo); b = !b;
@@ -1389,6 +1401,28 @@ private:
                         v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.22f * (float)e) : D2D1::ColorF(1, 1, 1, 0.95f * (float)e));
                         v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
                     } else if (sopra == 140 + i) {
+                        v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.04f));
+                        v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                    }
+                    v.testo(nomi[i], fCentro, r, inkS);
+                }
+                y += 92 * d;
+            }
+            {   // formato dell'ora (notch e ora del dock): come Windows, 12 ore, 24 ore
+                const D2D1_RECT_F rn = {L, y, R, y + 86 * d};
+                riquadro(rn, false);
+                v.testo(testi::t(L"Formato dell'ora", L"Time format"), fVoce, {rn.left + 16 * d, rn.top + 8 * d, rn.right - 16 * d, rn.top + 36 * d}, inkS);
+                const float x0 = rn.left + 16 * d, larg = rn.right - 16 * d - x0, h = 34 * d, yl = rn.top + 40 * d;
+                v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.08f * (float)e) : D2D1::ColorF(0, 0, 0, 0.06f * (float)e));
+                v.rt->FillRoundedRectangle({{x0, yl, x0 + larg, yl + h}, h / 2, h / 2}, v.pen);
+                const wchar_t* nomi[3] = {testi::t(L"Come Windows", L"Like Windows"), testi::t(L"12 ore", L"12-hour"), testi::t(L"24 ore", L"24-hour")};
+                for (int i = 0; i < 3; i++) {
+                    const D2D1_RECT_F r = {x0 + larg * i / 3 + 3 * d, yl + 3 * d, x0 + larg * (i + 1) / 3 - 3 * d, yl + h - 3 * d};
+                    zone.push_back({r, 145 + i});
+                    if (valori().oraFormato == i) {
+                        v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.22f * (float)e) : D2D1::ColorF(1, 1, 1, 0.95f * (float)e));
+                        v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
+                    } else if (sopra == 145 + i) {
                         v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.04f));
                         v.rt->FillRoundedRectangle({r, (h - 6 * d) / 2, (h - 6 * d) / 2}, v.pen);
                     }

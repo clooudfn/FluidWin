@@ -946,6 +946,14 @@ public:
         if (!si) { rettOra = {}; oraSopra = oraPremuta = false; }
         dirty = true;
     }
+    // formato dell'ora (0 come Windows, 1 12 ore, 2 24 ore) e parti della data accanto all'ora del notch
+    void impostaOrologio(int formato, bool giorno, bool data) {
+        if (formato == oraFormato && giorno == notchGiorno && data == notchData) return;
+        oraFormato = formato; notchGiorno = giorno; notchData = data;
+        testoOra.clear();          // (i testi si rifanno nel prossimo aggiornaStato: ora, data e notch)
+        aggiornaStato(true);
+        dirty = true;
+    }
     // impostazioni del dock: a scomparsa (spento: resta su anche sopra le finestre ingrandite, che restano grandi
     // quanto lo schermo; sotto le app a schermo intero e i giochi si toglie comunque).
     void impostaAutoNascondi(bool si) {
@@ -1352,6 +1360,7 @@ private:
     double evidenzaOra = 0;          // 0..1, sfondo dell'ora in fondo al dock sotto il mouse
     bool oraSopra = false, oraPremuta = false;
     std::wstring testoOra, testoData, testoDataLunga, testoNotch;
+    int oraFormato = 0; bool notchGiorno = true, notchData = true;   // orologio (vedi impostaOrologio)
     const wchar_t *fontTesto = L"Segoe UI Variable Text", *fontTitoli = L"Segoe UI Variable Display";   // scelti in grafica()
     notch::Notch notch;                  // ora e data in alto al centro, come il notch del Mac e dell'iPhone (notch.h)
     std::wstring misuratoOra, misuratoData; float larghezzaOra = 0;   // ultima misura dei due testi
@@ -3525,7 +3534,12 @@ private:
         aggiornaLingua();
         SYSTEMTIME st; GetLocalTime(&st);
         wchar_t b[96];
-        swprintf(b, 96, L"%02d:%02d", st.wHour, st.wMinute);
+        // ora: come Windows (impostazione del sistema) oppure 12/24 ore scelti qui
+        b[0] = 0;
+        if (oraFormato == 2) GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, L"HH:mm", b, 96);
+        else if (oraFormato == 1) GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, L"h:mm tt", b, 96);   // (stessi am/pm di Windows)
+        else GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, b, 96);
+        if (!b[0]) swprintf(b, 96, L"%02d:%02d", st.wHour, st.wMinute);   // (riserva: un'ora c'e' sempre)
         if (testoOra != b) {
             testoOra = b;
             const wchar_t* loc = testi::locale();
@@ -3534,7 +3548,11 @@ private:
             // con un calendario non gregoriano scelto in Windows la data del pannello (sopra il calendario) e' nel suo
             // (issue #24); ora, data breve del dock e notch restano quelle di sempre
             if (const calendario::Mese& cm = calendario::meseUtente(loc); cm.ok && !cm.dataLunga.empty()) testoDataLunga = cm.dataLunga;
-            if (GetDateFormatEx(loc, 0, &st, testi::t(L"dddd d MMMM", L"dddd, MMMM d"), b, 96, nullptr)) { testoNotch = b; if (!testoNotch.empty()) testoNotch[0] = (wchar_t)towupper(testoNotch[0]); }
+            // giorno e data del notch: due parti, ognuna si spegne dalle impostazioni; senza entrambe resta solo l'ora
+            const wchar_t* f = notchGiorno && notchData ? testi::t(L"dddd d MMMM", L"dddd, MMMM d")
+                             : notchGiorno ? L"dddd" : notchData ? testi::t(L"d MMMM", L"MMMM d") : nullptr;
+            testoNotch.clear();
+            if (f && GetDateFormatEx(loc, 0, &st, f, b, 96, nullptr)) { testoNotch = b; if (!testoNotch.empty()) testoNotch[0] = (wchar_t)towupper(testoNotch[0]); }
             notch.testi(testoOra, testoNotch);   // il notch mostra ora e data
             if (oraNelDock || presenzaOraDock > 0) dirty = true;
             if (pannelloTipo == P_NOTIFICHE) pDirty = true;
