@@ -386,6 +386,9 @@ private:
     // con musica e timer a riposo: posto per tazzina (a sinistra) e luna (a destra), uguale ai due lati. Prima i due
     // segni c'erano solo con l'ora: con un brano in riproduzione non si vedevano mai (non disturbare acceso e nessun segno)
     float segniW() const { return (segnoSveglio || segnoSilenzio) ? 22 * dpi : 0.0f; }
+    // base del notch con l'ora al centro (ora, musica, timer): con giorno e data spenti si stringe sull'ora,
+    // come il notch a riposo (prima musica e timer restavano larghi almeno 200 px anche senza data)
+    float largoSottoOra() const { return lg > 0 ? largoOra : largoOraSola; }
     // s: la scena. Con l'ora i pallini stanno a meta' fra la fine della data e il bordo (stesso spazio dai due lati; con
     // la luna accesa fra lei e il bordo); con musica e timer nel loro spazio a destra
     void puntiSensori(int s, float h, float a) {
@@ -403,7 +406,7 @@ private:
     void misura(int s, float& w, float& h, float& R) const {
         const float d = dpi;
         switch (s) {
-            case MUSICA:   w = largoOra + 62 * d + 2 * puntiW() + 2 * segniW(); h = 22 * d; R = 9 * d; break;   // (puntiW: microfono e webcam)
+            case MUSICA:   w = largoSottoOra() + 62 * d + 2 * puntiW() + 2 * segniW(); h = 22 * d; R = 9 * d; break;   // (puntiW: microfono e webcam)
             case APERTO:   w = 372 * d; h = 96 * d; R = 26 * d; break;
             case VOLUME:   w = 292 * d; h = 32 * d; R = 14 * d; break;
             case NOTIFICA: w = 372 * d; h = 78 * d; R = 26 * d; break;
@@ -412,10 +415,10 @@ private:
             case SILENZIO: w = 372 * d; h = 60 * d; R = 24 * d; break;
             // avviso: largo quanto simbolo e testo con un margine uguale ai due lati (vedi AVVISO in disegna)
             case AVVISO:   w = std::clamp(larghezzaAvviso + (AV_SIMBOLO + AV_SPAZIO + 2 * AV_MARGINE) * d, 150 * d, 372 * d); h = 32 * d; R = 14 * d; break;
-            case TIMER:    w = largoOra + 104 * d + 2 * puntiW() + 2 * segniW(); h = 22 * d; R = 9 * d; break;
+            case TIMER:    w = largoSottoOra() + 104 * d + 2 * puntiW() + 2 * segniW(); h = 22 * d; R = 9 * d; break;
             case TIMER_APERTO: w = 372 * d; h = 60 * d; R = 24 * d; break;
             case SUONA:    w = 300 * d; h = 42 * d; R = 20 * d; break;
-            default:       w = lg > 0 ? largoOra : largoOraSola; h = 22 * d; R = 9 * d;   // (senza data: solo l'ora, notch stretto)
+            default:       w = largoSottoOra(); h = 22 * d; R = 9 * d;   // (senza data: solo l'ora, notch stretto)
                            {   // posto per scaffale e tazzina (a sinistra) e luna (a destra), uguale ai due lati: l'ora resta al centro
                                const float sx = (!scaffale.empty() ? 36 * d : 0) + (segnoSveglio ? 22 * d : 0), dx = (segnoSilenzio ? 22 * d : 0) + puntiW();
                                w += 2 * std::max(sx, dx);
