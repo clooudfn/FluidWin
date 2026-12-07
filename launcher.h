@@ -218,7 +218,12 @@ inline auto Motore::sorgenteIcona(const Voce& v) -> std::wstring {
     if (!v.pacchetto.empty()) return v.pacchetto;             // app di pacchetto fissata (vedi Voce::pacchetto)
     if (!v.ripiego.empty()) return v.ripiego;                 // Squirrel, versione cancellata (vedi Voce::ripiego)
     if (v.iconaRotta && !v.exe.empty() && GetFileAttributesW(v.exe.c_str()) != INVALID_FILE_ATTRIBUTES) return v.exe;   // (vedi Voce::iconaRotta)
-    return v.fissata ? v.avvio : (v.avvio.rfind(L"shell:AppsFolder\\", 0) == 0 ? v.avvio : v.exe);
+    const std::wstring s = v.fissata ? v.avvio : (v.avvio.rfind(L"shell:AppsFolder\\", 0) == 0 ? v.avvio : v.exe);
+    // app di pacchetto (Foto, WhatsApp...): l'icona vera sta nel manifesto del pacchetto, l'exe ne da' una generica
+    if (s.find(L"\\windowsapps\\") != std::wstring::npos) {
+        if (const std::wstring p = avvioPacchetto(s); !p.empty()) return p;
+    }
+    return s;
 }
 
 // le icone arrivate dal thread diventano bitmap (veloce) e vanno a chi le aspetta: true se ne e' arrivata qualcuna
@@ -235,9 +240,12 @@ inline auto Motore::raccogliIcone() -> bool {
             // (si potra' richiedere: l'app puo' chiudersi e riaprirsi; se e' fallita si riprova al prossimo aggiornamento)
             iconeChieste.erase(chiaveIcona(ip.percorso, ip.lato));
         } else if (ip.lato == 128) {   // app in background (se non c'e', la piccola foto salvata da Windows)
-            if (!b) b = (ID2D1Bitmap1*)fotoIconaSfondo(ip.percorso);
-            cacheIcone[ip.percorso] = b; presa = b != nullptr;
-            for (auto& a : appSfondo) if (a.exe == ip.percorso) a.icona = b;
+            // l'app di pacchetto si chiede con "shell:AppsFolder\..." (icona vera): si riporta all'exe della riga
+            std::wstring exe = ip.percorso;
+            for (const auto& a : appSfondo) if (a.exe == ip.percorso || avvioPacchetto(a.exe) == ip.percorso) { exe = a.exe; break; }
+            if (!b) b = (ID2D1Bitmap1*)fotoIconaSfondo(exe);
+            cacheIcone[exe] = b; presa = b != nullptr;
+            for (auto& a : appSfondo) if (a.exe == exe || avvioPacchetto(a.exe) == ip.percorso) a.icona = b;
             pDirty = true; altra.pDirty = true;
         } else if (ip.lato == 96) {    // launcher
             for (auto& a : tutteApp) if (a.avvio == ip.percorso && !a.icona) { a.icona = b; presa = true; lDirty = true; break; }

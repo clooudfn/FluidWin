@@ -2806,9 +2806,12 @@ inline auto Motore::bitmapDaPng(const BYTE* d, DWORD n) -> ID2D1Bitmap* {
 
 inline auto Motore::iconaSfondo(const std::wstring& exe, HKEY, const wchar_t* sotto) -> ID2D1Bitmap* {
     chiaviSfondo[exe] = sotto;
+    // app di pacchetto (WhatsApp, Impostazioni...): l'icona vera e' quella del pacchetto, l'exe ne da' una generica
+    const std::wstring fonte = exe.find(L"\\windowsapps\\") != std::wstring::npos ? avvioPacchetto(exe) : L"";
     auto it = cacheIcone.find(exe);
+    if (it == cacheIcone.end() && !fonte.empty()) it = cacheIcone.find(fonte);
     if (it != cacheIcone.end()) return it->second;
-    chiediIcona(exe, 128);
+    chiediIcona(fonte.empty() ? exe : fonte, 128);
     return nullptr;
 }
 
@@ -2829,9 +2832,11 @@ inline auto Motore::fotoIconaSfondo(const std::wstring& exe) -> ID2D1Bitmap* {
 
 // AppUserModelID dell'app di una famiglia di pacchetti che compare nell'elenco delle app, letto dal manifesto del pacchetto
 // installato: la prima <Application> senza AppListEntry="none" (Teams, per esempio, ha anche tre app nascoste di
-// servizio). ~1-7 ms, contro ~0,9 s per elencare tutte le app. "" se non si trova
+// servizio). Se sono tutte nascoste vale la prima lo stesso: anche le Foto ce l'hanno, e l'icona del pacchetto e' quella
+// giusta. ~1-7 ms, contro ~0,9 s per elencare tutte le app. "" se non si trova
 static std::wstring aumidDalManifesto(const std::wstring& famiglia) {
     UINT32 n = 0, len = 0;
+    std::wstring ripiego;   // la prima Application con un Id, se sono tutte AppListEntry="none"
     if (GetPackagesByPackageFamily(famiglia.c_str(), &n, nullptr, &len, nullptr) != ERROR_INSUFFICIENT_BUFFER || !n) return L"";
     std::vector<PWSTR> nomi(n); std::vector<WCHAR> buf(len);
     if (GetPackagesByPackageFamily(famiglia.c_str(), &n, nomi.data(), &len, buf.data()) != ERROR_SUCCESS) return L"";
@@ -2855,21 +2860,23 @@ static std::wstring aumidDalManifesto(const std::wstring& famiglia) {
         if (u == std::wstring::npos || e == std::wstring::npos) continue;
         const std::wstring fam = pieno.substr(0, u) + pieno.substr(e);
         for (size_t p = x.find("<Application "); p != std::string::npos; p = x.find("<Application ", p + 1)) {
-            const size_t fine = x.find("</Application>", p);
-            const std::string blocco = x.substr(p, fine == std::string::npos ? std::string::npos : fine - p);
-            if (blocco.find("AppListEntry=\"none\"") != std::string::npos) continue;
+            const size_t fine = x.find('>', p);
+            if (fine == std::string::npos) break;
+            // solo il tag di apertura: AppListEntry="none" sta anche dentro <uap:VisualElements> (le Foto ce l'hanno)
+            const std::string tag = x.substr(p, fine - p);
             // l'attributo Id del tag di apertura, intero (" Id=" con lo spazio): altri attributi finiscono in "Id"
             // (uap10:HostId) e darebbero un ID sbagliato invece della via lenta
-            const std::string tag = blocco.substr(0, blocco.find('>'));
             const size_t a = tag.find(" Id=\"");
             if (a == std::string::npos) continue;
             const size_t b = tag.find('"', a + 5);
             if (b == std::string::npos) continue;
             const std::string id = tag.substr(a + 5, b - a - 5);
-            return fam + L"!" + std::wstring(id.begin(), id.end());
+            const std::wstring aumid = fam + L"!" + std::wstring(id.begin(), id.end());
+            if (tag.find("AppListEntry=\"none\"") == std::string::npos) return aumid;
+            if (ripiego.empty()) ripiego = aumid;
         }
     }
-    return L"";
+    return ripiego;
 }
 
 // app dello Store: dal percorso ...\WindowsApps\Nome_versione_arch__editore\... all'AppUserModelID
@@ -2887,8 +2894,18 @@ inline auto Motore::avvioPacchetto(const std::wstring& exe) -> std::wstring {
     const size_t u = pac.find(L'_'), e = pac.rfind(L"__");
     if (u == std::wstring::npos || e == std::wstring::npos) return L"";
     const std::wstring famiglia = pac.substr(0, u) + L"_" + pac.substr(e + 2);
-    // la via veloce: il manifesto del pacchetto installato. L'elenco di tutte le app (~0,9 s, sotto) resta come riserva
-    if (const std::wstring v = aumidDalManifesto(famiglia); !v.empty()) return L"shell:AppsFolder\\" + v;
+    // la via veloce: il manifesto del pacchetto installato, letto una volta sola per famiglia (la chiama anche la riga
+    // dell'interfaccia: 5 ms a ogni fotogramma si sentono). L'elenco di tutte le app (~0,9 s, sotto) resta come riserva
+    static std::mutex mxManifesti;
+    static std::unordered_map<std::wstring, std::wstring> manifesti;   // famiglia -> AppUserModelID
+    std::wstring man;
+    {
+        const std::lock_guard<std::mutex> k(mxManifesti);
+        auto it = manifesti.find(famiglia);
+        if (it == manifesti.end()) it = manifesti.emplace(famiglia, aumidDalManifesto(famiglia)).first;
+        man = it->second;
+    }
+    if (!man.empty()) return L"shell:AppsFolder\\" + man;
     auto cerca = [&]() -> std::wstring {
         auto it = aumidPacchetti.find(famiglia);
         return it == aumidPacchetti.end() ? L"" : L"shell:AppsFolder\\" + it->second;
