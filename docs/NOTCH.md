@@ -50,7 +50,7 @@ timer in `comodita.h`, media in `musica.h`, notifications in `notifiche.h`, AI a
 | # | Gap | Evidence |
 |---|-----|----------|
 | G1 | ~~The shelf is not persisted~~ | **Fixed 2026-12-08**: up to 200 paths in `HKCU\Software\FluidWin\Scaffale` (`Percorsi`, `REG_MULTI_SZ`), restored in `crea()`, missing paths skipped, thumbnails read lazily in `controlla()` |
-| G2 | ~~No brightness feedback~~ | **Fixed 2026-12-08**: `WM_POWERBROADCAST` / `PBT_POWERSETTINGCHANGE` on the notch window (`GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS` and `GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS`) drives the volume scene with a sun. `RegisterPowerSettingNotification` works, `PowerSettingRegisterNotification` returns 87 on this build |
+| G2 | ~~No brightness feedback~~ | **Fixed 2026-12-08**: `WM_POWERBROADCAST` / `PBT_POWERSETTINGCHANGE` on the notch window (`GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS` and `GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS`) drives the volume scene with a sun. `RegisterPowerSettingNotification` works, `PowerSettingRegisterNotification` returns 87 on this build. **Known noise**: the same notifications arrive for the automatic idle dim and its undo, so the scene can appear without a key press (measured below) |
 | G3 | Windows notification actions and inline replies are lost; long bodies clip | the notch receives `app, titolo, testo, icon` only; notification width is clamped to 372 px |
 | G4 | Shelf thumbnails are read on the UI thread during Drop | `miniatura()` calls `IShellItemImageFactory` inside `Drop` (known as R20261121-123420-S4) |
 | G5 | Hidden mode needs a 200 × 18 px drop target | `zonaFile()` returns `100 * dpi` half-width and `18 * dpi` height |
@@ -58,6 +58,35 @@ timer in `comodita.h`, media in `musica.h`, notifications in `notifiche.h`, AI a
 | G7 | One notification at a time, no stack hint; shelf items can only be cleared all at once | single notification state; `SVUOTA` is the only bulk action |
 | G8 | No accessibility: no UIA name/role, no reduced-motion or high-contrast path | the notch is always opaque black with custom springs |
 | G9 | Mic / camera dots cannot be hidden, and there is no screen-recording indicator | dots are unconditional in fixed mode; no recording sensor exists |
+
+### The idle dim also triggers the scene (measured 2026-12-08)
+
+The scene is driven by Windows, so it also appears when Windows dims the panel by itself after a
+few idle minutes, and when the panel comes back. Measured with a logger on `WM_POWERBROADCAST`
+(laptop on battery, internal panel `LGD065C`, dimmed brightness = 50 % of the normal, display off
+after 180 s):
+
+| Time | Power setting | Value | Idle | What happened |
+|------|---------------|-------|------|----------------|
+| 16:06:31 | policy + monitor | 40 | 143 s | Windows re-applies the scheme before dimming (same value) |
+| 16:06:53 | monitor only | 20 | 165 s | idle dim: 40 -> 20 (50 %) |
+| 16:07:07 | monitor only | 40 | 179 s | undo of the dim, as the key is pressed |
+| 16:07:07-11 | policy + monitor | 30, 20, 10, 0, 10 ... 70 | 179-182 s | brightness keys: **the idle timer is not reset** |
+| 16:09:52 | monitor only | 10 | 344 s | second idle dim (50 % of 20) |
+| 16:22:07 | monitor + policy | 14, then 20 | 626 s | battery saver on, then off |
+
+What the log says:
+
+- The idle timer cannot separate a gesture from the dim: the hardware brightness keys do not reset
+  it (idle kept growing from 179 s to 182 s while the value swept 30 -> 0 -> 70).
+- A gesture always arrives as a **policy + monitor pair with the new value**; the dim and its undo
+  arrive as **monitor-only**.
+- The policy event that opens the dim repeats the current value (40), so it is not a change.
+
+Fix, not built yet (six lines): register only `GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS` and show
+the scene only when its value differs from the last one shown. `GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS`
+is dropped, because it is the only source of the dim and of the undo. Battery saver still shows (it
+changes the policy), which is right: the screen really changed.
 
 ## 5. Recommendations, ranked (guard: no over-engineering)
 
@@ -77,6 +106,8 @@ Effort: S = half a day, M = up to two days.
    and `GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS`, value = DWORD 0..100. No DDC reads of our own:
    `sistema.h` already reads and writes brightness per monitor, and the notch only has to show the
    change. Silent when the notch is hidden (full screen), where a glass OSD would show a speaker.
+   **Open**: the automatic idle dim also shows the scene; cause and the six-line fix are in
+   section 4.
 4. **Thumbnails off the UI thread** (S) - read them in the existing `pool.h` worker during Drop and
    marshal pixels back; this removes the only blocking shell call from the notch.
 5. **Notification queue hint** (S) - a small `+N` while more are waiting. No stack UI, no history
@@ -117,4 +148,5 @@ drop and drag-out, shelf after a restart, hidden mode, dock on the top edge, two
 Verified on 2026-12-08 (1280 × 720, internal panel `LGD065C`): shelf restored after a restart
 (two existing paths, one missing path skipped, thumbnails read on first open), right-click menu
 and removal wrote the registry back, brightness 30 -> 46 from WMI showed the sun, volume 20 still
-showed the speaker and its waves.
+showed the speaker and its waves. Known noise at this point: the automatic idle dim shows the scene
+too (section 4), which no longer happens once the fix above is built.
