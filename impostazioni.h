@@ -39,6 +39,7 @@ struct Valori {
     bool apertura = true;         // finestre aperte fuori dal dock (Start, ricerca...) che crescono dal centro
     bool onda = true;             // onda di luce multicolore sui bordi dello schermo quando si apre la ricerca
     bool volume = true;           // indicatore del volume di FluidWin al posto di quello di Windows
+    bool luminosita = false;      // indicatore dei tasti della luminosita' nel notch
     bool angolo = true;           // panoramica col mouse nell'angolo in alto a sinistra
     bool tastoWin = true;         // il tasto Win da solo apre il launcher delle app (al posto dello Start)
     bool winTab = true;           // Alt+Tab apre la panoramica di FluidWin (fino alla 1.2.0 era Win+Tab: il nome e' rimasto)
@@ -149,6 +150,7 @@ inline void carica() {
     v.riduzione = leggiDword(L"Riduzione", 0) == 1 ? 1 : 0;
     { const DWORD a = leggiDword(L"Angoli", 0); v.angoli = a <= 2 ? (int)a : 0; }
     v.volume = leggiDword(L"Volume", 1); v.angolo = leggiDword(L"AngoloPanoramica", 1); v.winTab = leggiDword(L"WinTab", 1);
+    v.luminosita = leggiDword(L"LuminositaNotch", 0);
     v.ridotteAltTab = leggiDword(L"PanoramicaRidotte", 1);
     v.winS = leggiDword(L"WinS", 1); v.tastoWin = leggiDword(L"TastoWin", 1); v.banner = leggiDword(L"Banner", 0); v.menuDestro = leggiDword(L"MenuDestro", 1);
     v.notch = leggiDword(L"Notch", 1); v.oraDock = leggiDword(L"OraDock", 0);
@@ -193,6 +195,7 @@ inline void salva() {
     scriviDword(L"Gelatina", v.gelatina); scriviDword(L"Genio", v.genio); scriviDword(L"Chiusura", v.chiusura);
     scriviDword(L"Apertura", v.apertura); scriviDword(L"OndaRicerca", v.onda); scriviDword(L"Riduzione", (DWORD)v.riduzione); scriviDword(L"Angoli", (DWORD)v.angoli);
     scriviDword(L"Volume", v.volume); scriviDword(L"AngoloPanoramica", v.angolo); scriviDword(L"WinTab", v.winTab);
+    scriviDword(L"LuminositaNotch", v.luminosita);
     scriviDword(L"PanoramicaRidotte", v.ridotteAltTab);
     scriviDword(L"WinS", v.winS); scriviDword(L"TastoWin", v.tastoWin); scriviDword(L"Banner", v.banner); scriviDword(L"MenuDestro", v.menuDestro); scriviDword(L"Lingua", (DWORD)v.lingua);
     scriviDword(L"Notch", v.notch); scriviDword(L"OraDock", v.oraDock); scriviDword(L"NotchDimensione", (DWORD)v.notchDimensione);
@@ -609,6 +612,8 @@ private:
          L"Escono dal notch, con il numero sulle icone del dock", L"They come out of the notch, with badges on the dock", &Valori::banner, S_NOTCH},
         {L"Volume nel notch", L"Volume in the notch",
          L"I tasti del volume mostrano il livello nel notch", L"The volume keys show the level in the notch", &Valori::volume, S_NOTCH},
+        {L"Luminosità nel notch", L"Brightness in the notch",
+         L"I tasti della luminosità mostrano il livello nel notch", L"The brightness keys show the level in the notch", &Valori::luminosita, S_NOTCH},
         {L"Giorno della settimana", L"Weekday",
          L"Accanto all'ora del notch, per esempio domenica", L"Next to the notch's time, for example Sunday", &Valori::notchGiorno, S_NOTCH},
         {L"Data", L"Date",

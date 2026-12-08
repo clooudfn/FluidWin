@@ -7,6 +7,20 @@
 
 namespace osd {
 
+inline bool indicatoreWindows(HWND h) {
+    wchar_t classe[48];
+    if (!IsWindowVisible(h) || !GetClassNameW(h, classe, ARRAYSIZE(classe)) ||
+        (wcscmp(classe, L"XamlExplorerHostIslandWindow") && wcscmp(classe, L"XamlExplorerHostIslandWindow_WASDK"))) return false;
+    DWORD processo = 0, shell = 0;
+    GetWindowThreadProcessId(h, &processo);
+    GetWindowThreadProcessId(GetShellWindow(), &shell);
+    if (!processo || processo != shell) return false;
+    using LeggiBanda = BOOL (WINAPI*)(HWND, DWORD*);
+    static const auto leggiBanda = reinterpret_cast<LeggiBanda>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowBand"));
+    DWORD banda = 0;
+    return leggiBanda && leggiBanda(h, &banda) && banda == 18;   // ZBID_ABOVELOCK_UX
+}
+
 class Indicatore {
 public:
     bool inizializza() {

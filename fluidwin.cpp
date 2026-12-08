@@ -35,6 +35,8 @@
 #include "menu.h"
 #include "impostazioni.h"
 #include "osd.h"
+#include <powersetting.h>
+#include <cstring>
 #include "panoramica.h"
 #include "ricerca.h"
 #include "banner.h"
@@ -3694,6 +3696,25 @@ static void avviaZoom(HWND h, InfoFinestra& i) {
 
 static void gestisciEvento(DWORD ev, HWND h);
 
+static HWND gIndicatoreLuminosita = nullptr;
+static DWORD gLivelloLuminosita = 101;
+static ULONGLONG gCambioLuminositaAlle = 0;
+
+// I tasti producono sia un cambio del livello del piano sia la comparsa del flyout.
+// L'attenuazione automatica e il risparmio energetico non aprono il flyout.
+static bool mostraLuminosita() {
+    if (!gDockOk || !impostazioni::valori().luminosita || !gDock.ilNotch().puoMostrareLuminosita() ||
+        !IsWindowVisible(gIndicatoreLuminosita)) return false;
+    const HWND h = gIndicatoreLuminosita;
+    gIndicatoreLuminosita = nullptr;
+    gCambioLuminositaAlle = 0;
+    const bool nascosto = SetWindowPos(h, nullptr, 0, 0, 0, 0,
+        SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOSENDCHANGING);
+    gDock.ilNotch().luminosita(gLivelloLuminosita / 100.0f);
+    logf("luminosita' %lu%% nel notch, flyout nascosto: %d", gLivelloLuminosita, nascosto);
+    return true;
+}
+
 static void CALLBACK suEvento(HWINEVENTHOOK, DWORD ev, HWND h, LONG obj, LONG figlio, DWORD, DWORD) {
     if (!h || obj != OBJID_WINDOW || figlio != CHILDID_SELF) return;
     const double t = ora();
@@ -3719,6 +3740,12 @@ static void gestisciEvento(DWORD ev, HWND h) {
             logf("ripristina %p", h); suRipristina(h);
             break;
         case EVENT_OBJECT_SHOW: {
+            if (osd::indicatoreWindows(h)) {
+                gIndicatoreLuminosita = h;
+                // Il cambio puo' precedere la comparsa. Altrimenti il livello che arriva mentre il flyout
+                // e' ancora visibile (anche dopo piu' pressioni) lo sostituisce appena arriva.
+                if (gCambioLuminositaAlle && GetTickCount64() - gCambioLuminositaAlle <= 60 && mostraLuminosita()) break;
+            }
             // ricomparsa senza passare dal ripristino (per esempio un'app riaperta dall'area di notifica): mai trasparente
             if (gNascoste.count(h) && !animDi(h) && !aperturaDi(h) && !gelatinaDi(h) && !IsIconic(h) && !gInAttesa.count(h)) { logf("ricomparsa %p", h); rendiVisibileFinestra(h); }
             suNuovaFinestra(h);   // finestra che si apre: esce dall'icona del dock o cresce dal centro
@@ -3742,6 +3769,8 @@ static void gestisciEvento(DWORD ev, HWND h) {
             if (gDockOk && GetAncestor(h, GA_ROOT) == h) { gDock.segnaCambiamento(); gDock.controllaFinestre(); }
             break;
         case EVENT_OBJECT_HIDE:
+            if (h == gIndicatoreLuminosita) gIndicatoreLuminosita = nullptr;
+            [[fallthrough]];
         case EVENT_OBJECT_CLOAKED:   // (le app di Windows chiuse spariscono cosi', prima di essere distrutte)
             if (GetAncestor(h, GA_ROOT) == h) avviaChiusura(h);
             break;
@@ -3752,6 +3781,7 @@ static void gestisciEvento(DWORD ev, HWND h) {
             suCreata(h);
             break;
         case EVENT_OBJECT_DESTROY:
+            if (h == gIndicatoreLuminosita) gIndicatoreLuminosita = nullptr;
             avviaChiusura(h);
             gApertureComposte.erase(h);
             annullaAnimDi(h); gInfo.erase(h); gNascoste.erase(h); gDaAdottare.erase(h); liberaFoto(h); gUltimoPosto.erase(h); gNateVelate.erase(h);
@@ -4645,6 +4675,22 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         // un programma chiede a FluidWin di chiudersi (per esempio taskkill senza /F): uscita pulita, come da "Esci"
         case WM_CLOSE: logf("chiusura chiesta da fuori"); PostQuitMessage(0); return 0;
+        case WM_POWERBROADCAST: {
+            if (w != PBT_POWERSETTINGCHANGE || !l) break;
+            const auto* p = reinterpret_cast<const POWERBROADCAST_SETTING*>(l);
+            if (!IsEqualGUID(p->PowerSetting, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS) || p->DataLength < sizeof(DWORD)) break;
+            DWORD livello = 0;
+            std::memcpy(&livello, p->Data, sizeof(livello));
+            if (livello <= 100 && livello != gLivelloLuminosita) {
+                const bool giaLetto = gLivelloLuminosita <= 100;
+                gLivelloLuminosita = livello;
+                if (giaLetto && impostazioni::valori().luminosita) {
+                    gCambioLuminositaAlle = GetTickCount64();
+                    mostraLuminosita();
+                }
+            }
+            return TRUE;
+        }
         case WM_SETTINGCHANGE:
             if (l && !wcscmp((const wchar_t*)l, L"ImmersiveColorSet") && gDockOk) gDock.aggiornaTemaVetri();   // tema chiaro/scuro
             SetTimer(h, 12, 800, nullptr);   // (cambiando la scala da Impostazioni arriva anche questo)
@@ -5318,6 +5364,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     WNDCLASSW wm{}; wm.lpfnWndProc = procMessaggi; wm.hInstance = inst; wm.lpszClassName = L"FluidWin.Messaggi";
     RegisterClassW(&wm);
     gMessaggi = CreateWindowExW(0, wm.lpszClassName, L"FluidWin", 0, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+    const HPOWERNOTIFY notificaLuminosita = RegisterPowerSettingNotification(gMessaggi, &GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE);
     SetTimer(gMessaggi, 1, 500, nullptr);
     appunti::Cronologia::io().avvia(gMessaggi);   // cronologia degli appunti (solo in memoria)
     // Ctrl+Win+T: sempre in primo piano (se un altro programma la usa gia', resta a lui)
@@ -5513,6 +5560,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     }
 
     for (auto h : hooks) if (h) UnhookWinEvent(h);
+    if (notificaLuminosita) UnregisterPowerSettingNotification(notificaLuminosita);
     if (gThreadTasti) PostThreadMessageW(gThreadTasti, WM_QUIT, 0, 0);
     if (gThreadMouse) PostThreadMessageW(gThreadMouse, WM_QUIT, 0, 0);
     // (rimanda i clic trattenuti e toglie il gancio prima che il processo finisca: al massimo mezzo secondo)

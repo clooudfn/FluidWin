@@ -2,7 +2,7 @@
 // bordo in alto (ai lati si raccorda al bordo con due curve all'indietro, sotto ha gli angoli tondi).
 // A riposo mostra ora e giorno. Si trasforma, con una molla, per mostrare:
 //  - il volume, mentre si premono i tasti (al posto dell'indicatore di vetro, osd.h), e la luminosita' dello schermo
-//    con il sole quando cambia dai tasti del portatile o da Windows (stessa scena, stesso tempo);
+//    con il sole mentre si premono i tasti della luminosita' (stessa scena, stesso tempo);
 //  - le notifiche, che escono dal notch (al posto del banner di vetro, banner.h);
 //  - la musica in riproduzione (musica.h): copertina e barrette accanto all'ora; col mouse fermo sopra si apre con
 //    titolo, artista e i tasti indietro / play-pausa / avanti.
@@ -42,8 +42,6 @@
 #include <ole2.h>
 #include <shlobj.h>
 #include <shobjidl.h>
-#include <powersetting.h>   // luminosita' cambiata da Windows (vedi WM_POWERBROADCAST)
-#include <cstring>
 
 namespace notch {
 
@@ -74,18 +72,11 @@ public:
         bersaglio.n = this;
         RegisterDragDrop(fin, &bersaglio);
         caricaScaffale();   // quelli lasciati l'ultima volta (le miniature si leggono quando lo scaffale si apre)
-        // luminosita': i tasti del portatile la cambiano in Windows, che ce lo dice con una notifica (vedi proc).
-        // Due GUID, perche' a seconda del pannello Windows manda l'uno o l'altro: il valore del piano energia e quello
-        // del monitor. RegisterPowerSettingNotification (non PowerSettingRegisterNotification, che qui da' errore 87)
-        notificaLuce = RegisterPowerSettingNotification((HANDLE)fin, &GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE);
-        notificaLuce2 = RegisterPowerSettingNotification((HANDLE)fin, &GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE);
         BOOL niente = TRUE; DwmSetWindowAttribute(fin, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
         return true;
     }
 
     ~Notch() {
-        if (notificaLuce) UnregisterPowerSettingNotification(notificaLuce);
-        if (notificaLuce2) UnregisterPowerSettingNotification(notificaLuce2);
         if (fin) RevokeDragDrop(fin);
         svuotaScaffale();
         lettore.ferma();
@@ -193,25 +184,15 @@ public:
         return true;
     }
 
-    // luminosita' 0..1 cambiata da Windows (tasti del portatile o del monitor): stessa scena del volume, con il sole.
-    // false se il notch non si vede (app a schermo intero): niente indicatore di vetro, che ha l'altoparlante
-    bool luminosita(float liv) {
-        if (!visibile) return false;
+    // luminosita' 0..1 dai tasti: stessa scena del volume, con il sole.
+    bool puoMostrareLuminosita() const { return visibile; }
+    void luminosita(float liv) {
+        if (!visibile) return;
         const bool entra = adesso() >= fineVolume;
         livello = std::clamp(liv, 0.0f, 1.0f); muto = false; sole = true;
         if (entra) livelloVis = livello;
         fineVolume = adesso() + 1.4;
         bersagli(); anima();
-        return true;
-    }
-
-    // dalla notifica di Windows: il valore e' un DWORD da 0 a 100 (percento)
-    void luceDaWindows(const POWERBROADCAST_SETTING* p) {
-        if (!p || p->DataLength < sizeof(DWORD)) return;
-        if (!IsEqualGUID(p->PowerSetting, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS) &&
-            !IsEqualGUID(p->PowerSetting, GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS)) return;
-        DWORD v = 0; std::memcpy(&v, p->Data, sizeof(v));
-        if (v <= 100) luminosita(v / 100.0f);
     }
 
     // notifica da mostrare (icona: pixel BGRA premoltiplicati w x h, puo' mancare); false se il notch non la mostra
@@ -266,7 +247,6 @@ private:
     }
 
     HWND fin = nullptr;
-    HPOWERNOTIFY notificaLuce = nullptr, notificaLuce2 = nullptr;   // luminosita' (WM_POWERBROADCAST)
     bool acceso = false, visibile = false, abilitato = true;
     int modoAtt = NORMALE;
     RECT schermo{};
@@ -2007,10 +1987,6 @@ private:
                     const int o = n->oggettoIn((short)LOWORD(l), (short)HIWORD(l) - (int)n->scesa(n->scena));
                     if (o >= 0 && o < (int)n->scaffale.size()) { n->menuOggetto(o); return 0; }
                 } break;
-            // luminosita' cambiata da Windows (tasti del portatile): il valore e' nella notifica
-            case WM_POWERBROADCAST:
-                if (n && w == PBT_POWERSETTINGCHANGE && l) { n->luceDaWindows((const POWERBROADCAST_SETTING*)l); return TRUE; }
-                break;
             case WM_CAPTURECHANGED: if (n && n->trascinaBarra) n->finisciBarra(false); return 0;
             case WM_CLOSE: return 0;
             // dal thread del trascinamento fuori: una riga del registro, poi l'esito (solo se consegnato davvero)
