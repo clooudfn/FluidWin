@@ -148,5 +148,7 @@ To verify the current trigger, try brightness up/down with the toggle on and off
 dim the screen or turn on Battery Saver with the toggle on.
 
 On the laptop, increasing and decreasing brightness between the limits showed only the notch.
-Windows could still show its own indicator at 0% and 100%. A programmatic brightness change via WMI
-left the notch idle.
+A programmatic brightness change via WMI left the notch idle. At 0% or 100%, pressing further in
+the same direction makes Windows show its own indicator without sending a level change. FluidWin
+checks for the visible brightness slider in that case before hiding the shared indicator window.
+The Windows indicator can still flash briefly at either limit.

@@ -3699,6 +3699,12 @@ static void gestisciEvento(DWORD ev, HWND h);
 static HWND gIndicatoreLuminosita = nullptr;
 static DWORD gLivelloLuminosita = 101;
 static ULONGLONG gCambioLuminositaAlle = 0;
+static constexpr UINT_PTR TIMER_LIMITE_LUMINOSITA = 26;
+
+static bool luminositaAlLimite() {
+    return (gLivelloLuminosita == 0 || gLivelloLuminosita == 100) && gDockOk && impostazioni::valori().luminosita &&
+           gDock.ilNotch().puoMostrareLuminosita();
+}
 
 // I tasti producono sia un cambio del livello del piano sia la comparsa del flyout.
 // L'attenuazione automatica e il risparmio energetico non aprono il flyout.
@@ -3745,6 +3751,8 @@ static void gestisciEvento(DWORD ev, HWND h) {
                 // Il cambio puo' precedere la comparsa. Altrimenti il livello che arriva mentre il flyout
                 // e' ancora visibile (anche dopo piu' pressioni) lo sostituisce appena arriva.
                 if (gCambioLuminositaAlle && GetTickCount64() - gCambioLuminositaAlle <= 60 && mostraLuminosita()) break;
+                // Si lascia arrivare un eventuale nuovo livello e si aspetta che XAML esponga il cursore.
+                if (luminositaAlLimite()) SetTimer(gMessaggi, TIMER_LIMITE_LUMINOSITA, 85, nullptr);
             }
             // ricomparsa senza passare dal ripristino (per esempio un'app riaperta dall'area di notifica): mai trasparente
             if (gNascoste.count(h) && !animDi(h) && !aperturaDi(h) && !gelatinaDi(h) && !IsIconic(h) && !gInAttesa.count(h)) { logf("ricomparsa %p", h); rendiVisibileFinestra(h); }
@@ -4794,6 +4802,12 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (IsWindow((HWND)w)) { preparaChiusura((HWND)w); PostMessageW((HWND)w, WM_SYSCOMMAND, SC_CLOSE, 0); }
             return 0;
         case WM_TIMER:
+            if (w == TIMER_LIMITE_LUMINOSITA) {
+                KillTimer(h, TIMER_LIMITE_LUMINOSITA);
+                if (luminositaAlLimite() && IsWindowVisible(gIndicatoreLuminosita) &&
+                    osd::indicatoreDellaLuminosita(gIndicatoreLuminosita)) mostraLuminosita();
+                return 0;
+            }
             if (w == 13) { gBattito = GetTickCount64(); return 0; }   // battito per l'hook della tastiera (uiViva)
             if (w == 24) { affiancaPasso(); return 0; }   // trascinamento: casella sotto il mouse e anteprima
             if (w == 25) { staccaPasso(); return 0; }     // stacco dall'ingrandita trascinata dalla barra

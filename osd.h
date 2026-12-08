@@ -4,6 +4,8 @@
 // di Windows.
 #pragma once
 #include "vetro.h"
+#include <uiautomationclient.h>
+#include <wrl/client.h>
 
 namespace osd {
 
@@ -19,6 +21,27 @@ inline bool indicatoreWindows(HWND h) {
     static const auto leggiBanda = reinterpret_cast<LeggiBanda>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowBand"));
     DWORD banda = 0;
     return leggiBanda && leggiBanda(h, &banda) && banda == 18;   // ZBID_ABOVELOCK_UX
+}
+
+// A 0 o 100 il tasto puo' aprire il flyout senza cambiare il livello. La finestra e' condivisa
+// con altri indicatori, percio' in quel caso si cerca il cursore della luminosita' visibile.
+inline bool indicatoreDellaLuminosita(HWND h) {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IUIAutomation2> ui;
+    if (FAILED(CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&ui)))) return false;
+    ui->put_ConnectionTimeout(100);
+    ui->put_TransactionTimeout(100);
+    ComPtr<IUIAutomationElement> radice, cursore;
+    if (FAILED(ui->ElementFromHandle(h, &radice)) || !radice) return false;
+    VARIANT id{};
+    id.vt = VT_BSTR; id.bstrVal = SysAllocString(L"brightnessSlider");
+    if (!id.bstrVal) return false;
+    ComPtr<IUIAutomationCondition> condizione;
+    const HRESULT hr = ui->CreatePropertyConditionEx(UIA_AutomationIdPropertyId, id, PropertyConditionFlags_IgnoreCase, &condizione);
+    VariantClear(&id);
+    if (FAILED(hr) || FAILED(radice->FindFirst(TreeScope_Descendants, condizione.Get(), &cursore)) || !cursore) return false;
+    BOOL fuori = TRUE;
+    return SUCCEEDED(cursore->get_CurrentIsOffscreen(&fuori)) && !fuori;
 }
 
 class Indicatore {
