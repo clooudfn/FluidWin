@@ -41,6 +41,7 @@ inline constexpr const wchar_t* RIGHE[][7] = {
     {L"Now playing", L"Reproduciendo", L"En cours de lecture", L"Wird abgespielt", L"Tocando agora", L"قيد التشغيل", L"Şimdi çalıyor"},
     {L"Drop files here", L"Suelta archivos aquí", L"Déposez des fichiers ici", L"Dateien hier ablegen", L"Solte arquivos aqui", L"أفلت الملفات هنا", L"Dosyaları buraya bırakın"},
     {L"Shelf", L"Estante", L"Étagère", L"Ablage", L"Prateleira", L"الرف", L"Raf"},
+    {L"Remove from shelf", L"Quitar del estante", L"Retirer de l’étagère", L"Aus der Ablage entfernen", L"Remover da prateleira", L"إزالة من الرف", L"Raftan kaldır"},
     {L"Clear", L"Vaciar", L"Vider", L"Leeren", L"Limpar", L"إفراغ", L"Temizle"},
     {L"Timer done", L"Temporizador terminado", L"Minuteur terminé", L"Timer abgelaufen", L"Timer concluído", L"انتهى المؤقت", L"Zamanlayıcı bitti"},
     {L"All", L"Todos", L"Tous", L"Alle", L"Todos", L"الكل", L"Tümü"},

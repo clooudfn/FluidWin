@@ -1,7 +1,8 @@
 // Notch di FluidWin: in alto al centro dello schermo del dock, nero come il notch del Mac e dell'iPhone e attaccato al
 // bordo in alto (ai lati si raccorda al bordo con due curve all'indietro, sotto ha gli angoli tondi).
 // A riposo mostra ora e giorno. Si trasforma, con una molla, per mostrare:
-//  - il volume, mentre si premono i tasti (al posto dell'indicatore di vetro, osd.h);
+//  - il volume, mentre si premono i tasti (al posto dell'indicatore di vetro, osd.h), e la luminosita' dello schermo
+//    con il sole quando cambia dai tasti del portatile o da Windows (stessa scena, stesso tempo);
 //  - le notifiche, che escono dal notch (al posto del banner di vetro, banner.h);
 //  - la musica in riproduzione (musica.h): copertina e barrette accanto all'ora; col mouse fermo sopra si apre con
 //    titolo, artista e i tasti indietro / play-pausa / avanti.
@@ -37,9 +38,12 @@
 #include "comodita.h"
 #include "sensori.h"
 #include "pool.h"   // consegna: l'esito del trascinamento fuori dal suo thread
+#include "menu.h"   // tasto destro su un oggetto dello scaffale: apri / togli
 #include <ole2.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <powersetting.h>   // luminosita' cambiata da Windows (vedi WM_POWERBROADCAST)
+#include <cstring>
 
 namespace notch {
 
@@ -69,11 +73,19 @@ public:
         // scaffale: i file trascinati sul notch ci restano appoggiati (serve OleInitialize nel thread)
         bersaglio.n = this;
         RegisterDragDrop(fin, &bersaglio);
+        caricaScaffale();   // quelli lasciati l'ultima volta (le miniature si leggono quando lo scaffale si apre)
+        // luminosita': i tasti del portatile la cambiano in Windows, che ce lo dice con una notifica (vedi proc).
+        // Due GUID, perche' a seconda del pannello Windows manda l'uno o l'altro: il valore del piano energia e quello
+        // del monitor. RegisterPowerSettingNotification (non PowerSettingRegisterNotification, che qui da' errore 87)
+        notificaLuce = RegisterPowerSettingNotification((HANDLE)fin, &GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE);
+        notificaLuce2 = RegisterPowerSettingNotification((HANDLE)fin, &GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE);
         BOOL niente = TRUE; DwmSetWindowAttribute(fin, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
         return true;
     }
 
     ~Notch() {
+        if (notificaLuce) UnregisterPowerSettingNotification(notificaLuce);
+        if (notificaLuce2) UnregisterPowerSettingNotification(notificaLuce2);
         if (fin) RevokeDragDrop(fin);
         svuotaScaffale();
         lettore.ferma();
@@ -174,11 +186,32 @@ public:
     bool volume(float liv, bool muto) {
         if (!visibile) return false;
         const bool entra = adesso() >= fineVolume;
-        livello = std::clamp(liv, 0.0f, 1.0f); this->muto = muto;
+        livello = std::clamp(liv, 0.0f, 1.0f); this->muto = muto; sole = false;
         if (entra) livelloVis = livello;
         fineVolume = adesso() + 1.4;
         bersagli(); anima();
         return true;
+    }
+
+    // luminosita' 0..1 cambiata da Windows (tasti del portatile o del monitor): stessa scena del volume, con il sole.
+    // false se il notch non si vede (app a schermo intero): niente indicatore di vetro, che ha l'altoparlante
+    bool luminosita(float liv) {
+        if (!visibile) return false;
+        const bool entra = adesso() >= fineVolume;
+        livello = std::clamp(liv, 0.0f, 1.0f); muto = false; sole = true;
+        if (entra) livelloVis = livello;
+        fineVolume = adesso() + 1.4;
+        bersagli(); anima();
+        return true;
+    }
+
+    // dalla notifica di Windows: il valore e' un DWORD da 0 a 100 (percento)
+    void luceDaWindows(const POWERBROADCAST_SETTING* p) {
+        if (!p || p->DataLength < sizeof(DWORD)) return;
+        if (!IsEqualGUID(p->PowerSetting, GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS) &&
+            !IsEqualGUID(p->PowerSetting, GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS)) return;
+        DWORD v = 0; std::memcpy(&v, p->Data, sizeof(v));
+        if (v <= 100) luminosita(v / 100.0f);
     }
 
     // notifica da mostrare (icona: pixel BGRA premoltiplicati w x h, puo' mancare); false se il notch non la mostra
@@ -233,6 +266,7 @@ private:
     }
 
     HWND fin = nullptr;
+    HPOWERNOTIFY notificaLuce = nullptr, notificaLuce2 = nullptr;   // luminosita' (WM_POWERBROADCAST)
     bool acceso = false, visibile = false, abilitato = true;
     int modoAtt = NORMALE;
     RECT schermo{};
@@ -272,6 +306,7 @@ private:
 
     // contenuti
     float livello = 0, livelloVis = 0; bool muto = false; double fineVolume = 0;
+    bool sole = false;   // la scena del volume sta mostrando la luminosita' (sole al posto dell'altoparlante)
     static constexpr float AV_SIMBOLO = 22, AV_SPAZIO = 9, AV_MARGINE = 18;   // avviso: simbolo, spazio, margini (px a 100%)
     std::wstring testoAvviso; bool avvisoAcceso = false; double fineAvviso = 0; float larghezzaAvviso = 0;
     int simboloAvviso = 0, valoreAvviso = -1;
@@ -564,6 +599,14 @@ private:
             return;
         }
         impostaTimerControllo(50);
+        // le miniature degli oggetti ripristinati all'avvio: la prima volta che lo scaffale si apre, fuori dal disegno
+        // (fra BeginDraw ed EndDraw un provider lento fermerebbe il notch, R20261121-123420-S4)
+        if (scena == SCAFFALE) {
+            bool prese = false;
+            for (size_t k = 0; k < scaffale.size() && k < (size_t)MAX_VISTI; k++)
+                if (!scaffale[k].provata) { miniatura(scaffale[k]); prese = true; }
+            if (prese) ridisegnare = true;
+        }
         // mouse
         POINT p{}; GetCursorPos(&p);
         const int m = (int)(4 * dpi);
@@ -687,7 +730,7 @@ private:
     void clicca(int x, int y) {
         if (scena == SCAFFALE) {
             const int o = oggettoIn(x, y);
-            if (o == SVUOTA) { svuotaScaffale(); bersagli(); }
+            if (o == SVUOTA) { svuotaScaffale(); salvaScaffale(); bersagli(); }
             else if (o >= 0 && o < (int)scaffale.size()) ShellExecuteW(nullptr, L"open", scaffale[o].percorso.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             return;
         }
@@ -1299,6 +1342,7 @@ private:
                         }
                         if (k && percorsi.size() == k) {
                             for (const auto& p : percorsi) n->appoggia(p, n->scaffale.size() < 12);
+                            n->salvaScaffale();
                             preso = true;
                         }
                     }
@@ -1352,6 +1396,65 @@ private:
     }
 
     void svuotaScaffale() { for (auto& o : scaffale) if (o.b) o.b->Release(); scaffale.clear(); }
+
+    // ---- scaffale fra un avvio e l'altro ----
+    // HKCU\Software\FluidWin\Scaffale, valore REG_MULTI_SZ (fino a 200 percorsi). All'avvio tornano quelli che esistono
+    // ancora; un file sparito non si porta dietro un errore. Le miniature non si leggono qui: si leggono quando lo
+    // scaffale si apre (vedi controlla), cosi' l'avvio non aspetta la shell
+    static constexpr const wchar_t* CHIAVE_SCAFFALE = L"Software\\FluidWin\\Scaffale";
+    void salvaScaffale() {
+        HKEY k = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, CHIAVE_SCAFFALE, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return;
+        std::vector<wchar_t> b;
+        for (size_t i = 0; i < scaffale.size() && i < 200; i++) {
+            b.insert(b.end(), scaffale[i].percorso.begin(), scaffale[i].percorso.end());
+            b.push_back(0);
+        }
+        b.push_back(0);
+        if (b.size() == 1) b.push_back(0);   // nessun oggetto: due zeri, il REG_MULTI_SZ vuoto
+        RegSetValueExW(k, L"Percorsi", 0, REG_MULTI_SZ, (const BYTE*)b.data(), (DWORD)(b.size() * sizeof(wchar_t)));
+        RegCloseKey(k);
+    }
+    void caricaScaffale() {
+        HKEY k = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, CHIAVE_SCAFFALE, 0, KEY_QUERY_VALUE, &k) != ERROR_SUCCESS) return;
+        DWORD tipo = 0, n = 0;
+        if (RegQueryValueExW(k, L"Percorsi", nullptr, &tipo, nullptr, &n) == ERROR_SUCCESS && tipo == REG_MULTI_SZ && n > sizeof(wchar_t)) {
+            std::vector<wchar_t> b(n / sizeof(wchar_t) + 1, 0);
+            if (RegQueryValueExW(k, L"Percorsi", nullptr, nullptr, (BYTE*)b.data(), &n) == ERROR_SUCCESS) {
+                for (const wchar_t* p = b.data(); *p && scaffale.size() < 200; p += wcslen(p) + 1) {
+                    if (GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) continue;
+                    appoggia(p, false);
+                }
+            }
+        }
+        RegCloseKey(k);
+    }
+
+    // tasto destro su un oggetto: apri o togli. Toglie per percorso, non per posizione: se lo scaffale cambia mentre
+    // il menu e' aperto non si porta via l'oggetto sbagliato
+    void menuOggetto(int i) {
+        if (i < 0 || i >= (int)scaffale.size()) return;
+        const std::wstring percorso = scaffale[i].percorso, nome = scaffale[i].nome;
+        std::vector<menu::Voce> voci;
+        voci.push_back(menu::titolo(nome));
+        menu::Voce apri; apri.testo = testi::t(L"Apri", L"Open"); apri.id = 1; apri.simbolo = menu::I_APRI;
+        voci.push_back(apri);
+        menu::Voce togli; togli.testo = testi::t(L"Togli dallo scaffale", L"Remove from shelf"); togli.id = 2; togli.simbolo = menu::I_ELIMINA;
+        voci.push_back(togli);
+        POINT pt{}; GetCursorPos(&pt);
+        const UINT s = menu::mostra(voci, pt, fin);
+        if (s == 1) ShellExecuteW(nullptr, L"open", percorso.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        else if (s == 2) {
+            for (size_t k = 0; k < scaffale.size(); k++) if (!_wcsicmp(scaffale[k].percorso.c_str(), percorso.c_str())) {
+                if (scaffale[k].b) scaffale[k].b->Release();
+                scaffale.erase(scaffale.begin() + (std::ptrdiff_t)k);
+                salvaScaffale();
+                break;
+            }
+            bersagli(); ridisegna();
+        }
+    }
 
     // dove sta l'oggetto i dello scaffale (coordinate della finestra), "Tutti" e "Svuota"
     D2D1_RECT_F rettOggetto(int i) const {
@@ -1490,12 +1593,15 @@ private:
         // il suo tempo intero (R20261128-190656-S3)
         if (fineVolume > inizioUscita) fineVolume = adesso() + 1.4;
         if (u->r == DRAGDROP_S_DROP && u->effetto != DROPEFFECT_NONE) {
+            bool tolto = false;
             for (size_t k = scaffale.size(); k-- > 0;) {
                 const bool uscito = std::any_of(u->percorsi.begin(), u->percorsi.end(), [&](const std::wstring& p) { return !_wcsicmp(p.c_str(), scaffale[k].percorso.c_str()); });
                 if (!uscito) continue;
                 if (scaffale[k].b) scaffale[k].b->Release();
                 scaffale.erase(scaffale.begin() + (std::ptrdiff_t)k);
+                tolto = true;
             }
+            if (tolto) salvaScaffale();
             // le voci che ora entrano fra le visibili prendono la miniatura qui, fuori dal disegno (fra BeginDraw ed
             // EndDraw un provider lento fermava il notch, R20261121-123420-S4)
             for (size_t k = 0; k < scaffale.size() && k < (size_t)MAX_VISTI; k++) if (!scaffale[k].provata) miniatura(scaffale[k]);
@@ -1767,21 +1873,35 @@ private:
     // barra, spazio, numero allineato a destra. La barra prende il resto: il numero (o "Muto", piu' lungo in altre
     // lingue) ha lo spazio che gli serve. Prima: simbolo a 22 px dal bordo, barra fra 52 e w-58 e numero in una casella
     // fissa di 38 px, con 30 px vuoti a destra del numero. Con il notch acceso la disposizione resta quella di prima.
+    // Simbolo: l'altoparlante col volume, il sole con la luminosita' (vedi 'sole').
     void volumeScena(float L, float w, float h, float a) {
         const bool fisso = abilitato;   // notch acceso: misure di prima
         const float d = dpi, cy = h / 2, m = 14 * d, s = (fisso ? 1.0f : 0.85f) * d;   // s: scala del simbolo
         const float sx = fisso ? L + 22 * d : L + m + 6 * s;            // (il simbolo va da sx-6s a sx+13.5s, onda grande)
         colore(1, 1, 1, a);
-        ID2D1PathGeometry* g = nullptr; ID2D1GeometrySink* gs = nullptr;
-        if (SUCCEEDED(fabbriche::d2d()->CreatePathGeometry(&g)) && SUCCEEDED(g->Open(&gs))) {   // altoparlante
-            gs->BeginFigure({sx - 6 * s, cy - 3.2f * s}, D2D1_FIGURE_BEGIN_FILLED);
-            const D2D1_POINT_2F p[] = {{sx - 2 * s, cy - 3.2f * s}, {sx + 3 * s, cy - 7.5f * s}, {sx + 3 * s, cy + 7.5f * s}, {sx - 2 * s, cy + 3.2f * s}, {sx - 6 * s, cy + 3.2f * s}};
-            gs->AddLines(p, 5); gs->EndFigure(D2D1_FIGURE_END_CLOSED); gs->Close(); gs->Release();
-            rt->FillGeometry(g, pen);
+        const float tratto = (fisso ? 1.7f : 1.6f) * d, xm = fisso ? 14.0f : 13.0f;
+        if (sole) {   // luminosita': disco e otto raggi, largo quanto l'altoparlante con le onde
+            const float cx = sx + 3.5f * s, r = 8.6f * s;
+            rt->FillEllipse({{cx, cy}, 3.4f * s, 3.4f * s}, pen);
+            for (int i = 0; i < 8; i++) {
+                const float ang = i * 3.14159265f / 4;
+                rt->DrawLine({cx + std::cos(ang) * 6.2f * s, cy + std::sin(ang) * 6.2f * s},
+                             {cx + std::cos(ang) * r, cy + std::sin(ang) * r}, pen, tratto);
+            }
+        } else {
+            ID2D1PathGeometry* g = nullptr; ID2D1GeometrySink* gs = nullptr;
+            if (SUCCEEDED(fabbriche::d2d()->CreatePathGeometry(&g)) && SUCCEEDED(g->Open(&gs))) {   // altoparlante
+                gs->BeginFigure({sx - 6 * s, cy - 3.2f * s}, D2D1_FIGURE_BEGIN_FILLED);
+                const D2D1_POINT_2F p[] = {{sx - 2 * s, cy - 3.2f * s}, {sx + 3 * s, cy - 7.5f * s}, {sx + 3 * s, cy + 7.5f * s}, {sx - 2 * s, cy + 3.2f * s}, {sx - 6 * s, cy + 3.2f * s}};
+                gs->AddLines(p, 5); gs->EndFigure(D2D1_FIGURE_END_CLOSED); gs->Close(); gs->Release();
+                rt->FillGeometry(g, pen);
+            }
+            if (g) g->Release();
         }
-        if (g) g->Release();
-        const float liv = muto ? 0.0f : livelloVis, tratto = (fisso ? 1.7f : 1.6f) * d, xm = fisso ? 14.0f : 13.0f;
-        if (muto) {
+        const float liv = muto ? 0.0f : livelloVis;
+        if (sole) {
+            // luminosita': niente onde e niente muto, il sole basta
+        } else if (muto) {
             rt->DrawLine({sx + 7 * s, cy - 4 * s}, {sx + xm * s, cy + 4 * s}, pen, tratto);
             rt->DrawLine({sx + xm * s, cy - 4 * s}, {sx + 7 * s, cy + 4 * s}, pen, tratto);
         } else {
@@ -1882,6 +2002,15 @@ private:
                     const bool premuto = n->premutoS != -1 || n->scena != SCAFFALE; n->premutoS = -1;
                     if (premuto) n->clicca((short)LOWORD(l), (short)HIWORD(l) - (int)n->scesa(n->scena));
                 } return 0;
+            // tasto destro su un oggetto dello scaffale: apri o togli (solo li': altrove il notch non risponde)
+            case WM_RBUTTONUP: if (n && n->scena == SCAFFALE) {
+                    const int o = n->oggettoIn((short)LOWORD(l), (short)HIWORD(l) - (int)n->scesa(n->scena));
+                    if (o >= 0 && o < (int)n->scaffale.size()) { n->menuOggetto(o); return 0; }
+                } break;
+            // luminosita' cambiata da Windows (tasti del portatile): il valore e' nella notifica
+            case WM_POWERBROADCAST:
+                if (n && w == PBT_POWERSETTINGCHANGE && l) { n->luceDaWindows((const POWERBROADCAST_SETTING*)l); return TRUE; }
+                break;
             case WM_CAPTURECHANGED: if (n && n->trascinaBarra) n->finisciBarra(false); return 0;
             case WM_CLOSE: return 0;
             // dal thread del trascinamento fuori: una riga del registro, poi l'esito (solo se consegnato davvero)
