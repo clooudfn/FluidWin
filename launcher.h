@@ -802,7 +802,10 @@ static inline std::string httpPrendi(const std::wstring& url, const std::wstring
     uc.lpszUrlPath = path.data();
     uc.dwUrlPathLength = (DWORD)path.size();
     if (!WinHttpCrackUrl(url.c_str(), (DWORD)url.size(), 0, &uc)) return {};
-    if (uc.nScheme != INTERNET_SCHEME_HTTPS && uc.nScheme != INTERNET_SCHEME_HTTP) return {};
+    // solo https: gli indirizzi delle immagini arrivano dentro le risposte (SteamGridDB, Steam), e uno http si scaricava
+    // in chiaro, sostituibile da chi sta sulla rete (Wi-Fi pubblico) con un file da far decodificare a WIC dentro
+    // FluidWin. Le risposte vere danno sempre https (revisione di release 1.6.0)
+    if (uc.nScheme != INTERNET_SCHEME_HTTPS) return {};
 
     struct HttpGuard {
         HINTERNET s = nullptr, c = nullptr, r = nullptr;
@@ -818,9 +821,11 @@ static inline std::string httpPrendi(const std::wstring& url, const std::wstring
     WinHttpSetTimeouts(h.s, 5000, 5000, 8000, 12000);
     h.c = WinHttpConnect(h.s, host, uc.nPort, 0);
     if (!h.c) return {};
-    const DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-    h.r = WinHttpOpenRequest(h.c, L"GET", path.data(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    h.r = WinHttpOpenRequest(h.c, L"GET", path.data(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     if (!h.r) return {};
+    // e nessun reindirizzamento da https a http (e' gia' il comportamento di WinHTTP: detto, non sottinteso)
+    DWORD politica = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+    if (!WinHttpSetOption(h.r, WINHTTP_OPTION_REDIRECT_POLICY, &politica, sizeof(politica))) return {};
 
     const std::wstring hdr = bearer.empty() ? L"" : (L"Authorization: Bearer " + bearer + L"\r\n");
     const BOOL okSend = WinHttpSendRequest(
@@ -889,7 +894,7 @@ static inline std::wstring migliorUrlInDataJson(const std::wstring& txt) {
     std::wstring migliore;
     int migliorPunti = 0;
     auto valuta = [](const std::wstring& u) -> int {
-        if (u.rfind(L"https://", 0) != 0 && u.rfind(L"http://", 0) != 0) return 0;
+        if (u.rfind(L"https://", 0) != 0) return 0;   // (solo https: vedi httpPrendi)
         const size_t q = u.find_first_of(L"?#");
         const std::wstring base = minuscolo(q == std::wstring::npos ? u : u.substr(0, q));
         if (finisceCon(base, L".png") || finisceCon(base, L".ico")) return 3;
@@ -1041,7 +1046,7 @@ struct CandidatoIcona {
 };
 
 static inline int punteggioUrlIcona(const std::wstring& u) {
-    if (u.rfind(L"https://", 0) != 0 && u.rfind(L"http://", 0) != 0) return 0;
+    if (u.rfind(L"https://", 0) != 0) return 0;   // (solo https: vedi httpPrendi)
     const size_t q = u.find_first_of(L"?#");
     const std::wstring base = minuscolo(q == std::wstring::npos ? u : u.substr(0, q));
     if (finisceCon(base, L".png") || finisceCon(base, L".ico")) return 3;
