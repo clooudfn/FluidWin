@@ -1,3 +1,5 @@
+[![Listed on RemadeByAI](https://remadebyai.com/assets/badge/listed-dark.svg)](https://remadebyai.com/apps/fluidwin/)
+
 **English** | [Türkçe](docs/README.tr.md)
 
 # FluidWin
