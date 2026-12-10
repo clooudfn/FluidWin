@@ -5450,6 +5450,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     gRicerca.apriImpostazioni = [] { apriImpostazioni(false); };   // (dalla ricerca: crescono dal centro dello schermo)
     gRicerca.conOnda = []() { return gMovimento && impostazioni::valori().onda; };
     gRicerca.registro = [](const char* s) { logf("%s", s); };
+    gDock.appRilette = [] { gRicerca.appNuove(gDock.elencoAppLetto()); };
     gBanner.isola = []() { return gDockOk ? gDock.rettIsolaSchermo() : vetro::areaPrincipale(true); };
     gBanner.silenzio = []() { return schermoInteroAttivo() || comodita::silenzio(); };   // anche con Non disturbare
     // le notifiche escono dal notch (se si vede; altrimenti il banner di vetro)

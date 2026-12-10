@@ -103,6 +103,14 @@ public:
 
     bool aperta() const { return apertaOra; }
 
+    // l'elenco delle app e' stato riletto mentre la ricerca e' aperta: le app appena installate entrano nei risultati
+    // (prima restava quello letto all'apertura, e la rilettura arrivava solo alla ricerca dopo)
+    void appNuove(std::vector<std::pair<std::wstring, std::wstring>> nuove) {
+        if (!apertaOra || !v.fin) return;   // (chiusa: si legge alla prossima apertura)
+        app = std::move(nuove);
+        componi();
+    }
+
     void apri() {
         if (apertaOra) { chiudi(); return; }
         if (!v.fin) {

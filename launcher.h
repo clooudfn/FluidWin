@@ -231,6 +231,7 @@ inline auto Motore::applicaTutteApp(std::vector<AppL> nuove) -> void {
     }
     for (auto& a : tutteApp) if (!a.icona && !a.provata && (!mostraGiochi || !appartieneAiGiochi(a))) { a.provata = true; chiediIcona(sorgenteIconaL(a), 96); }
     if (registro) { char b[64]; snprintf(b, 64, "launcher: %d app", (int)tutteApp.size()); scrivi(b); }
+    if (appRilette) appRilette();
 }
 
 inline auto Motore::elencaTutteApp() -> std::vector<AppL> {
@@ -2242,7 +2243,7 @@ inline auto Motore::apriLauncher(bool giochi) -> void {
             }
         } else {
             if (mostraGiochi && tuttiGiochi.empty()) leggiTuttiGiochi();
-            if (tutteApp.empty() || adesso() - lLetto > 600) leggiTutteApp();
+            if (tutteApp.empty() || adesso() - lLetto > 30) leggiTutteApp();   // (30 s: vedi elencoApp)
         }
     };
     auto aggiornaAncora = [&](bool g) {

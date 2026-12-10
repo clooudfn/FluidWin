@@ -4542,6 +4542,8 @@ public:
     void volumeTasto(int verso, float& livello, bool& silenzio);
 
     std::vector<std::pair<std::wstring, std::wstring>> elencoApp();
+    std::vector<std::pair<std::wstring, std::wstring>> elencoAppLetto() const;
+    void (*appRilette)() = nullptr;   // l'elenco delle app e' stato riletto (la ricerca aperta si aggiorna)
 
     D2D1_RECT_F rettCentro() const;
     RECT rettIsolaSchermo() const;

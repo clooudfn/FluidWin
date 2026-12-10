@@ -2789,7 +2789,14 @@ inline auto Motore::volumeTasto(int verso, float& livello, bool& silenzio) -> vo
 // tutte le app (nome, comando d'avvio), per la ricerca rapida
 inline auto Motore::elencoApp() -> std::vector<std::pair<std::wstring, std::wstring>> {
     if (tutteApp.empty()) leggiTutteApp(true);              // la prima volta serve subito
-    else if (adesso() - lLetto > 600) leggiTutteApp();      // poi si rinfresca in sottofondo
+    // poi si rinfresca in sottofondo a ogni apertura (oltre 30 s dall'ultima lettura), e la ricerca aperta si aggiorna
+    // quando arriva (appRilette). Prima solo dopo 10 minuti: un'app appena installata (Parsec) non si trovava
+    else if (adesso() - lLetto > 30) leggiTutteApp();
+    return elencoAppLetto();
+}
+
+// l'elenco com'e' adesso, senza rileggerlo (per appRilette: da li' una nuova lettura ripartirebbe in tondo)
+inline auto Motore::elencoAppLetto() const -> std::vector<std::pair<std::wstring, std::wstring>> {
     std::vector<std::pair<std::wstring, std::wstring>> r;
     for (const auto& a : tutteApp) r.push_back({a.nome, a.avvio});
     return r;
