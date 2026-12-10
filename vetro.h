@@ -68,6 +68,13 @@ inline RECT areaPrimaria() {
     return mi.rcMonitor;
 }
 
+// messaggio "ridisegna dopo il render target rifatto" (vedi Finestra::finisci): registrato, per non scontrarsi con i
+// WM_APP+n che ogni modulo usa per conto suo
+inline UINT wmRidisegna() { static const UINT m = RegisterWindowMessageW(L"FluidWin.Vetro.Ridisegna"); return m; }
+// prove (solo dal messaggio WM_APP+82 con --log): il prossimo EndDraw vale come render target perso; disegni finiti
+inline bool& provaPerdita() { static bool b = false; return b; }
+inline unsigned& disegniFiniti() { static unsigned n = 0; return n; }
+
 class Finestra {
 public:
     HWND fin = nullptr;
@@ -175,7 +182,10 @@ public:
     void testo(const std::wstring& s, IDWriteTextFormat* f, const D2D1_RECT_F& r, D2D1_COLOR_F c) {
         if (!f || s.empty()) return;
         pen->SetColor(c);
-        rt->DrawText(s.c_str(), (UINT32)s.size(), f, r, pen, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        // In arabo il testo latino (titoli delle finestre, nomi di file, ricerche) si isola, se no DirectWrite porta
+        // la punteggiatura finale in testa ("Prova (1)..." -> "...Prova (1)"); vedi testi::latino
+        const std::wstring v = testi::latino(s);
+        rt->DrawText(v.c_str(), (UINT32)v.size(), f, r, pen, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 
     D2D1_COLOR_F inchiostro(float a = 1) const {
@@ -195,10 +205,23 @@ public:
         return true;
     }
 
+    // Render target perso (driver aggiornato, cambio di schermo o HDR): quello nuovo e' vuoto, quindi si chiede subito
+    // un altro WM_PAINT. Prima si validava la finestra e una finestra ferma (impostazioni, avviso, pila) restava vetro
+    // senza testi finche' non ci passava sopra il mouse (revisione profonda G-02). Un solo nuovo tentativo di fila: se
+    // anche quello fallisce si valida lo stesso, niente WM_PAINT a ripetizione mentre la GPU non c'e'.
+    // L'invalidazione arriva con un messaggio postato (vedi procedura): fatta qui, durante WM_PAINT, la consumava il
+    // BeginPaint/EndPaint che la procedura fa dopo il disegno (Codex R20261210-123432-S1)
     void finisci() {
-        if (rt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) { pen->Release(); pen = nullptr; rt->Release(); rt = nullptr; creaRt(); giroRt++; }
+        HRESULT fine = rt->EndDraw();
+        disegniFiniti()++;
+        if (provaPerdita()) { provaPerdita() = false; fine = (HRESULT)D2DERR_RECREATE_TARGET; }
+        if (fine == (HRESULT)D2DERR_RECREATE_TARGET) {
+            pen->Release(); pen = nullptr; rt->Release(); rt = nullptr; creaRt(); giroRt++;
+            if (rt && pen && !riprovaRt) { riprovaRt = true; ValidateRect(fin, nullptr); PostMessageW(fin, wmRidisegna(), 0, 0); return; }
+        } else riprovaRt = false;
         ValidateRect(fin, nullptr);
     }
+    bool riprovaRt = false;
 
     // Cambia ogni volta che il render target viene ricreato: le bitmap create col vecchio (icone, anteprime) non valgono
     // sul nuovo. Chi ne tiene lo confronta prima di disegnare e le rifa' (audit FW-AUDIT-012)
@@ -341,6 +364,7 @@ template <class T> LRESULT CALLBACK procedura(HWND h, UINT m, WPARAM w, LPARAM l
             return 0;
         }
     }
+    if (m == wmRidisegna()) { InvalidateRect(h, nullptr, FALSE); return 0; }   // render target rifatto: vedi finisci
     if (io) { LRESULT r = 0; if (io->messaggio(h, m, w, l, r)) return r; }
     return DefWindowProcW(h, m, w, l);
 }

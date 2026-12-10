@@ -129,9 +129,16 @@ public:
         if (!apri()) { GlobalFree(g); return false; }
         bool ok = false;
         if (EmptyClipboard()) ok = SetClipboardData(it->immagine ? CF_DIB : CF_UNICODETEXT, g) != nullptr;
-        if (ok) seqMio = GetClipboardSequenceNumber();   // solo questa scrittura e' nostra, non la prossima notifica
         if (!ok) GlobalFree(g);   // (riuscito: il blocco ora e' degli appunti)
         CloseClipboard();
+        // solo questa scrittura e' nostra, non la prossima notifica. Letto DOPO CloseClipboard: e' li' che Windows
+        // aggiunge i formati derivati (CF_TEXT, CF_LOCALE...) e il numero sale ancora (misurato: 9 dopo
+        // SetClipboardData, 12 dopo CloseClipboard), quindi letto prima non coincideva mai e la voce si ricopiava tutta
+        // (revisione profonda B-04). Dopo CloseClipboard un'altra app puo' scrivere prima della lettura: la sequenza vale
+        // come nostra solo se, letta, gli appunti sono ancora di finestra (il proprietario cambia solo con un
+        // EmptyClipboard di qualcun altro; il controllo viene dopo la lettura, quindi una scrittura in mezzo si vede).
+        // Altrimenti nessuna: la notifica dopo si tratta come esterna (Codex R20261210-123432-S2)
+        if (ok) { const DWORD s = GetClipboardSequenceNumber(); seqMio = GetClipboardOwner() == finestra ? s : 0; }
         if (ok) {
             Voce v = std::move(*it); voci.erase(it);
             FILETIME ft; GetSystemTimeAsFileTime(&ft); v.quando = ((INT64)ft.dwHighDateTime << 32) | ft.dwLowDateTime;

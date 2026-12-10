@@ -933,8 +933,21 @@ static const std::unordered_set<std::wstring>& giochiNoti() {
     std::vector<wchar_t> b(8192); DWORD n = (DWORD)(b.size() * sizeof(wchar_t)) - 4;
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\FluidWin", L"Giochi", RRF_RT_REG_MULTI_SZ, nullptr, b.data(), &n) == ERROR_SUCCESS)
         for (const wchar_t* p = b.data(); *p; p += wcslen(p) + 1) el.insert(minuscolo(p));
+    // giochi aggiunti a mano nella raccolta del launcher (PR #25): righe "nome<Tab>percorso"; contano solo gli .exe
+    // (collegamenti .lnk e .url non dicono quale processo sara' il gioco)
+    DWORD cb = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\FluidWin", L"GiochiAggiunti", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &cb) == ERROR_SUCCESS && cb > sizeof(wchar_t)) {
+        std::vector<wchar_t> g(cb / sizeof(wchar_t) + 2, L'\0');
+        if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\FluidWin", L"GiochiAggiunti", RRF_RT_REG_MULTI_SZ, nullptr, g.data(), &cb) == ERROR_SUCCESS)
+            for (const wchar_t* p = g.data(); *p; p += wcslen(p) + 1) {
+                const wchar_t* t = wcschr(p, L'\t'); const wchar_t* s = t ? t + 1 : p;
+                if (const wchar_t* f = wcsrchr(s, L'\\')) s = f + 1;
+                const std::wstring exe = minuscolo(s);
+                if (exe.size() > 4 && exe.compare(exe.size() - 4, 4, L".exe") == 0) el.insert(exe);
+            }
+    }
     static size_t prima = (size_t)-1;
-    if (el.size() != prima) { prima = el.size(); logf("giochi riconosciuti (Game Bar e lista dell'utente): %zu", prima); }
+    if (el.size() != prima) { prima = el.size(); logf("giochi riconosciuti (Game Bar, lista dell'utente e raccolta del launcher): %zu", prima); }
     return el;
 }
 
@@ -953,13 +966,35 @@ static std::wstring nomeProcesso(DWORD pid) {
     return nome;
 }
 
+// Finestre dei motori dei giochi (PR #34): molti giochi senza bordi non sono nell'elenco della Game Bar (per esempio
+// i titoli Unreal Engine 5), ma la classe della finestra la mette il motore
+static bool classeFinestraGioco(const wchar_t* c) {
+    static const wchar_t* const classi[] = {
+        L"UnrealWindow", L"LaunchUnrealUWindowsClient", L"UnityWndClass", L"Valve001", L"RiotWindowClass", L"grcWindow",
+        L"CryENGINE", L"Frostbite", L"W2ViewportClass", L"LWJGL", L"Direct3DWindowClass", L"SDL_app", L"GLFW30"};
+    for (const wchar_t* g : classi) if (!_wcsicmp(c, g)) return true;
+    return false;
+}
+
+// eseguibili dei giochi Unreal pubblicati: "<nome>-Win64-Shipping.exe" e simili (PR #34)
+static bool exeGiocoUnreal(const std::wstring& n) {
+    for (const wchar_t* s : {L"-win64-shipping.exe", L"-wingdk-shipping.exe", L"-win32-shipping.exe"}) {
+        const size_t l = wcslen(s);
+        if (n.size() > l && n.compare(n.size() - l, l, s) == 0) return true;
+    }
+    return false;
+}
+
 // da chiamare quando schermoInteroAttivo() ha appena detto si'
 static bool giocoASchermoIntero() {
     if (!strcmp(gPercheSchermoIntero, "gioco Direct3D a schermo intero")) return true;
-    DWORD pid = 0; GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    const HWND fg = GetForegroundWindow();
+    wchar_t c[64] = L"";
+    if (fg && GetClassNameW(fg, c, 64) > 0 && classeFinestraGioco(c)) return true;
+    DWORD pid = 0; GetWindowThreadProcessId(fg, &pid);
     if (!pid) return false;
-    const std::wstring n = nomeProcesso(pid);
-    return !n.empty() && giochiNoti().count(n) > 0;
+    const std::wstring n = nomeProcesso(pid);   // (gia' in minuscolo)
+    return !n.empty() && (giochiNoti().count(n) > 0 || exeGiocoUnreal(n));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3125,7 +3160,9 @@ static bool riduciDallaFotoDelClic(HWND h) {
     if (!i || !iconaBarra(h, ic)) { liberaFotoClic(); return false; }
     spegniTransizioniNative(h);
     if (!rendiLayered(h, 0)) { riaccendiTransizioniNative(h); liberaFotoClic(); return false; }   // trasparente per il ripristino
-    Anim* a = nuovaAnim(h, Tipo::Riduci, gFotoClic.vis, ic, *i, 0);
+    // senza miniatura DWM: il genio disegna dalla foto del clic. Prima se ne registrava una invisibile e si mostrava
+    // l'overlay per niente, e se la registrazione falliva il genio saltava pur con la foto pronta (revisione G-04)
+    Anim* a = nuovaAnim(h, Tipo::Riduci, gFotoClic.vis, ic, *i, 0, false);
     if (!a) { rendiVisibileFinestra(h); liberaFotoClic(); return false; }
     liberaFoto(h);
     gFoto[h] = gFotoClic.foto; gFotoClic.foto = {}; gFotoClic.h = nullptr;   // (la foto passa al genio)
@@ -4414,10 +4451,10 @@ static std::wstring diagnostica() {
     riga(L"Giochi riconosciuti: %zu", giochiNoti().size());
     const impostazioni::Valori& v = impostazioni::valori();
     riga(L"Finestre dal vivo (Windows.Graphics.Capture): %d", v.diretta);
-    riga(L"Impostazioni: gelatina %d, genio %d, apertura %d, chiusura %d, onda %d, notifiche %d, volume %d, tasto Win %d, Alt+Tab (panoramica) %d, Win+Tab (ricerca) %d, angolo %d, tasto destro %d, notch %d (dimensione %d: 0 piccolo, 1 normale, 2 grande), ora nel dock %d",
-         v.gelatina, v.genio, v.apertura, v.chiusura, v.onda, v.banner, v.volume, v.tastoWin, v.winTab, v.winS, v.angolo, v.menuDestro, v.notch, v.notchDimensione, v.oraDock);
-    riga(L"Dock: a scomparsa %d, opacità %d%%, finestre ingrandite sopra %d, icone %d px, distanza %d px, colore %06lx%ls, altri schermi %d, lato %d (0 basso, 1 alto, 2 sinistra, 3 destra)", v.dockAuto, v.dockOpacita, v.dockSpazio,
-         v.dockIcone, v.dockDistanza,(unsigned long)(v.dockColore & 0xFFFFFF), (v.dockColore & impostazioni::COLORE_SCELTO) ? L"" : L" (automatico)", v.dockSchermi, v.dockLato);
+    riga(L"Impostazioni: gelatina %d, genio %d, apertura %d, chiusura %d, onda %d, notifiche %d, volume %d, tasto Win %d, Alt+Tab (panoramica) %d, Win+Tab (ricerca) %d, angolo %d, tasto destro %d, notch %d (dimensione %d: 0 piccolo, 1 normale, 2 grande), ora nel dock %d, ora a 12 ore %d",
+         v.gelatina, v.genio, v.apertura, v.chiusura, v.onda, v.banner, v.volume, v.tastoWin, v.winTab, v.winS, v.angolo, v.menuDestro, v.notch, v.notchDimensione, v.oraDock, (int)v.ora12);
+    riga(L"Dock: a scomparsa %d, opacità %d%%, finestre ingrandite sopra %d, icone %d px, distanza %d px, colore %06lx%ls, altri schermi %d, lato %d (0 basso, 1 alto, 2 sinistra, 3 destra), giochi %d", v.dockAuto, v.dockOpacita, v.dockSpazio,
+         v.dockIcone, v.dockDistanza,(unsigned long)(v.dockColore & 0xFFFFFF), (v.dockColore & impostazioni::COLORE_SCELTO) ? L"" : L" (automatico)", v.dockSchermi, v.dockLato, (int)v.dockGiochi);
     riga(L"Materiale dock: %ls, sfocatura %d px, saturazione %d%%, luce bordo %d%%",
          gDock.filtraSfondoDock() ? L"composizione" : L"acrilico di sistema", v.dockSfocatura, v.dockSaturazione, v.dockBordo);
     // icone fissate del dock (solo conteggi, niente nomi di app): per le segnalazioni di icone doppie, vuote o mancanti
@@ -4450,8 +4487,10 @@ static bool copiaDiagnostica() {
     return ok;
 }
 
+// come pagina del centro di controllo, uguali a quelle aperte dalla sua piastrella; senza il dock una finestra a parte.
 // dalMouse: aperte da un menu (crescono dal punto del clic); senza, dal centro dello schermo (ricerca)
 static void apriImpostazioni(bool dalMouse = false) {
+    if (gDockOk && gDock.apriImpostazioniDaFuori()) return;
     gImpostazioni.apri(nullptr, dalMouse);
 }
 
@@ -4473,6 +4512,9 @@ static void applicaImpostazioni() {
     gTastoWin = v.tastoWin;
     gBanner.accendi(v.banner);
     gMenuDestro = v.menuDestro;
+    menu::stile = v.stileMenu;   // (vale dal prossimo menu che si apre)
+    anteprime::stile = v.stileAnteprime;   // (vale dalle prossime anteprime)
+    testi::dodici().store(v.ora12, std::memory_order_relaxed);   // (il dock rifa' l'ora al prossimo giro del timer)
     if (gDockOk) { gDock.impostaNotch(v.notch); gDock.impostaDimensioneNotch(v.notchDimensione); gDock.impostaOraNelDock(v.oraDock); gDock.impostaLato(v.dockLato); }
     // angoli di FluidWin (raggio.h): le finestre di vetro aperte cambiano subito, le altre nascono gia' cosi'
     if (raggio::stile() != v.angoli) {
@@ -4482,7 +4524,7 @@ static void applicaImpostazioni() {
         logf("angoli: %s", v.angoli == 0 ? "arrotondati" : v.angoli == 1 ? "poco arrotondati" : "squadrati");
     }
     if (gDockOk) { gDock.impostaAutoNascondi(v.dockAuto); gDock.impostaSpazio(v.dockSpazio); gDock.impostaAltriSchermi(v.dockSchermi); gDock.impostaAnteprime(v.dockAnteprime);
-                   applicaCursoriDock(); gDock.impostaColore(v.dockColore); }
+                   gDock.impostaGiochi(v.dockGiochi); applicaCursoriDock(); gDock.impostaColore(v.dockColore); }
     // Arabo acceso o spento: i formati di testo prendono la direzione (da destra a sinistra) quando nascono, e molti
     // vivono quanto FluidWin. Riavviare e' il modo sicuro di rifarli tutti
 
@@ -4670,6 +4712,64 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_APP + 64: if (gLog && gDockOk) { const std::wstring a = gDock.ilNotch().musicaOra().aumid; logf("prova: clic sulla musica (%ls)", a.c_str()); gDock.apriAppMusica(a); } return 0;
         case WM_APP + 63: if (gLog) { comodita::nonDisturbare(w ? comodita::SEMPRE : 0); comodita::tieniSveglio(l ? comodita::SEMPRE : 0); logf("prova: non disturbare %d, tieni sveglio %d", (int)(w != 0), (int)(l != 0)); } return 0;
         case WM_APP + 75: if (gLog && gDockOk) gDock.scriviIcone(); return 0;   // prova: dove sono le icone del dock
+        case WM_APP + 77: if (gLog && gDockOk) { logf("prova: piastrella delle impostazioni"); gDock.provaPiastrellaImpostazioni(); } return 0;
+        // prova degli stili dei menu (solo col registro): un menu finto con tutte le parti (pulsanti, simboli, sottomenu,
+        // titolo, spunta, voce spenta, voci extra) in (x, y) di lParam; w = stile + 1 (0: quello delle impostazioni)
+        case WM_APP + 78:
+            if (gLog && menu::aperti == 0) {
+                const int prima = menu::stile;
+                if (w >= 1 && w <= 4) menu::stile = (int)w - 1;
+                HMENU sm = CreatePopupMenu();
+                if (sm) { AppendMenuW(sm, MF_STRING, 101, L"Blocco note"); AppendMenuW(sm, MF_STRING, 102, L"Paint"); AppendMenuW(sm, MF_STRING, 103, L"Visualizzatore"); }
+                std::vector<menu::Voce> vv;
+                const int icone[5] = {menu::I_TAGLIA, menu::I_COPIA, menu::I_INCOLLA, menu::I_RINOMINA, menu::I_ELIMINA};
+                const wchar_t* nomi[5] = {L"Taglia", L"Copia", L"Incolla", L"Rinomina", L"Elimina"};
+                for (int i = 0; i < 5; i++) { menu::Voce x = menu::voce(nomi[i], (UINT)(1 + i)); x.pulsante = icone[i]; vv.push_back(x); }
+                { menu::Voce x = menu::voce(L"Apri", 10); x.simbolo = menu::I_APRI; vv.push_back(x); }
+                { menu::Voce x = menu::voce(L"Apri con", 11); x.simbolo = menu::I_APRI_CON; x.sotto = sm; vv.push_back(x); }
+                { menu::Voce x = menu::voce(L"Condividi", 12); x.simbolo = menu::I_CONDIVIDI; vv.push_back(x); }
+                vv.push_back(menu::separatore());
+                vv.push_back(menu::titolo(L"Prova"));
+                { menu::Voce x = menu::voce(L"Voce spuntata", 13); x.spuntata = true; vv.push_back(x); }
+                { menu::Voce x = menu::voce(L"Voce spenta", 14); x.disattivata = true; vv.push_back(x); }
+                vv.push_back(menu::separatore());
+                { menu::Voce x = menu::voce(L"Proprieta'", 15); x.simbolo = menu::I_PROPRIETA; vv.push_back(x); }
+                for (int i = 0; i < 3; i++) { menu::Voce x = menu::voce(i == 1 ? L"" : L"Altra voce", (UINT)(20 + i)); x.extra = true; if (i == 1) x.separatore = true; vv.push_back(x); }
+                const UINT s = menu::mostra(vv, {GET_X_LPARAM(l), GET_Y_LPARAM(l)}, h);
+                if (sm) DestroyMenu(sm);
+                menu::stile = prima;
+                logf("prova: menu di prova nello stile %d, scelta %u", w >= 1 && w <= 4 ? (int)w - 1 : prima, s);
+            }
+            return 0;
+        // prova degli stili delle anteprime (solo col registro): w = stile 0..3 fino alla prossima applicazione delle impostazioni
+        case WM_APP + 79: if (gLog && w <= 3) { anteprime::stile = (int)w; logf("prova: stile delle anteprime %d", (int)w); } return 0;
+        case WM_APP + 80:   // prova della chiusura di un'app in background: w = atomo globale con il percorso dell'exe, l = 1 forzata
+            if (gLog && gDockOk && w) {
+                wchar_t b[MAX_PATH] = L""; GlobalGetAtomNameW((ATOM)w, b, MAX_PATH); GlobalDeleteAtom((ATOM)w);
+                logf("prova: chiusura %s di %ls", l ? "forzata" : "gentile", b);
+                gDock.provaChiudiSfondo(b, l != 0);
+            }
+            return 0;
+        case WM_APP + 81:   // prova della cronologia appunti: w = 0 rimette negli appunti la seconda voce, w = 1 scrive lo stato
+            if (gLog) {
+                auto& c = appunti::Cronologia::io();
+                if (w == 0 && c.voci.size() >= 2) { const UINT id = c.voci[1].id; logf("prova appunti: ricopia la voce %u: %d", id, (int)c.ricopia(id)); }
+                logf("prova appunti: voci %zu, in cima %u, versione %u", c.voci.size(), c.voci.empty() ? 0u : c.voci[0].id, (unsigned)c.versione);
+            }
+            return 0;
+        case WM_APP + 83:   // prova della #61: aggiunge al dock "ProvaArke" verso l'exe di scena.exe delle prove
+            if (gLog) {
+                wchar_t e[MAX_PATH]; GetModuleFileNameW(nullptr, e, MAX_PATH);
+                std::wstring s = e; s = s.substr(0, s.find_last_of(L'\\')) + L"\\sviluppo\\prove\\scena.exe";
+                gDock.provaAggiungi(L"ProvaArke", s);
+            }
+            return 0;
+        case WM_APP + 82:   // prova del render target perso (G-02): w = 1 il prossimo EndDraw delle finestre di vetro fallisce
+            if (gLog) {
+                if (w == 1) vetro::provaPerdita() = true;
+                logf("prova vetro: disegni finiti %u, perdita simulata in attesa %d", vetro::disegniFiniti(), (int)vetro::provaPerdita());
+            }
+            return 0;
         case WM_APP + 76:   // prova del clic su una notifica (#54): w = atomo globale con "aumid|nome dell'app"
             if (gLog && gDockOk && w) {
                 wchar_t b[256] = L""; GlobalGetAtomNameW((ATOM)w, b, 256); GlobalDeleteAtom((ATOM)w);
@@ -5291,6 +5391,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     gDock.preparaChiusura = preparaChiusura;
     gDock.registro = [](const char* s) { logf("dock: %s", s); };
     if (gLog) notch::Notch::registroScaffale = [](const char* fase, unsigned long esito) { logf("scaffale: %s [0x%lx]", fase, esito); };
+    if (gLog) notch::Notch::registro = [](const char* s) { logf("%s", s); };
     cursori::registro = [](const char* s) { logf("%s", s); };
     cursori::pulisciAvanzi();   // installazioni di cursori interrotte: recupero (prima di leggere quale pacchetto e' scelto)
     impostazioni::carica();   // prima di tutto: la lingua dei testi (dock compreso)
@@ -5298,6 +5399,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // testi senza traduzione nella lingua scelta: una riga per testo (solo con --log)
     if (gLog) testi::registro() = [](const wchar_t* en) { logf("testo senza traduzione: %ls", en); };
     gDock.altriSchermi = impostazioni::valori().dockSchermi;   // (spento: il dock nasce sul principale)
+    gDock.impostaGiochi(impostazioni::valori().dockGiochi);
     gDock.impostaLato(impostazioni::valori().dockLato);   // (prima di inizializza: il dock nasce gia' sul suo lato)
     gDockOk = gDock.inizializza(inst);
     if (!gDockOk) { gDock.chiudi(); ripristinaBarra(); }

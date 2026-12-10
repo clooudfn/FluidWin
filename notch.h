@@ -50,6 +50,7 @@ enum Modo { NORMALE = 0, NASCOSTO = 2 };
 class Notch {
 public:
     inline static void (*registroScaffale)(const char*, unsigned long) = nullptr;
+    inline static void (*registro)(const char*) = nullptr;   // (solo con --log)
     std::function<void()> clic;             // clic sull'ora: le notifiche
     std::function<void(const std::wstring&)> apriMusica;   // clic sulla musica: l'app che suona (AUMID dato da Windows)
     std::function<void()> clicNotifica;     // clic sulla notifica mostrata: apre l'app
@@ -242,9 +243,9 @@ private:
     // forma: larghezza, altezza e raggio inseguono il bersaglio con una molla (rimbalza un poco, come una gelatina).
     // 320 e 0,76: piu' morbida di prima (420 e 0,70), con meno rimbalzo (circa 2,5% invece di 4,6%)
     struct Molla {
-        double x = 0, v = 0, obj = 0;
+        double x = 0, v = 0, obj = 0, k = 320, z = 0.76;   // (rigidita' e smorzamento: vedi my nel notch compatto)
         bool passo(double dt) {
-            const double k = 320, c = 2 * std::sqrt(k) * 0.76;
+            const double c = 2 * std::sqrt(k) * z;
             v += (-k * (x - obj) - c * v) * dt; x += v * dt;
             if (std::fabs(x - obj) < 0.3 && std::fabs(v) < 3) { x = obj; v = 0; return false; }
             return true;
@@ -257,6 +258,10 @@ private:
     double tScena = 0, tPrec = 0;
     bool animando = false;
     D2D1_MATRIX_3X2_F base = D2D1::Matrix3x2F::Identity();   // a scomparsa: la salita sopra il bordo (contenuti)
+    // notch fisso che sale a filo o ridiscende (compatto, #57): i contenuti spariscono appena si muove e tornano quando
+    // e' giu' e fermo, cosi' nel movimento si vede solo la forma nera (chiesto dall'utente)
+    float testoVis = 1;
+    float testoVoluto() const { return abilitato && (my.obj > 0.5 || my.x > 0.5 || my.v != 0) ? 0.0f : 1.0f; }
     float alfa = 1;   // alfa della finestra (sempre piena: UpdateLayeredWindow la usa a ogni fotogramma)
 
     // contenuti
@@ -287,6 +292,56 @@ private:
         periodoControllo = ms;
         SetTimer(fin, 2, ms, nullptr);
     }
+    // Notch compatto (issue #57): con la finestra di un'app sotto (ingrandita, o portata in cima), a riposo il notch
+    // copriva le schede del browser e i loro tasti; dopo 0,3 s col mouse sopra si apriva e prendeva anche il clic.
+    // Ora a riposo sale oltre il bordo lasciando un filo; si apre col mouse fermo sul filo (il bordo alto dello schermo).
+    // Volume, notifiche, avvisi, sveglia e scaffale scendono come sempre
+    bool coperta = false;   // c'e' la finestra di un'app nella zona del notch
+    int giroCoperta = 0;    // (si guarda ogni 5 giri di controlla: 250 ms)
+    int sottoDaGiri = 0;    // controlli di fila con un'app sotto
+    static constexpr float FILO = 5;   // px a 100% che restano sotto il bordo col notch compatto
+    struct CercaCoperta { RECT zona; bool coperta; wchar_t classe[64]; };
+    // Finestre di primo livello dall'alto in basso (EnumWindows): la prima visibile che tocca la zona, non di FluidWin,
+    // non trasparente al mouse e non nascosta da DWM, vuol dire un'app sotto il notch; il desktop (Progman, WorkerW) ferma
+    // la ricerca. Solo funzioni che non mandano messaggi alle finestre altrui (nessuna puo' bloccare FluidWin)
+    static BOOL CALLBACK cercaCoperta(HWND h, LPARAM l) {
+        CercaCoperta* c = (CercaCoperta*)l;
+        if (!IsWindowVisible(h) || IsIconic(h)) return TRUE;
+        RECT r{};
+        if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r)))) GetWindowRect(h, &r);
+        RECT x{};
+        if (!IntersectRect(&x, &r, &c->zona)) return TRUE;
+        wchar_t k[16] = L"";
+        GetClassNameW(h, k, 16);
+        if (!wcscmp(k, L"Progman") || !wcscmp(k, L"WorkerW")) return FALSE;   // il desktop: sotto il notch non c'e' nessuna app
+        DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+        if (pid == GetCurrentProcessId()) return TRUE;   // dock, notch, genio e le altre finestre di FluidWin
+        const LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if (ex & WS_EX_TRANSPARENT) return TRUE;   // sovrapposizioni che il mouse attraversa
+        // trasparenti del tutto: l'overlay di NVIDIA (CEF-OSC-WIDGET) e' una finestra visibile grande quanto lo schermo con
+        // alfa 0, e teneva il notch compatto anche senza app sotto
+        if (ex & WS_EX_LAYERED) {
+            BYTE a = 255; DWORD f = 0;
+            if (GetLayeredWindowAttributes(h, nullptr, &a, &f) && (f & LWA_ALPHA) && a == 0) return TRUE;
+        }
+        // (le app che FluidWin anima, FluidWin.Nascosta, sono trasparenti anche loro: la finestra vera e' gia' grande
+        // mentre la sua foto si ingrandisce, e il notch saliva a meta' animazione. Contano solo a animazione finita)
+        BOOL nascosta = FALSE;
+        if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &nascosta, sizeof(nascosta))) && nascosta) return TRUE;
+        c->coperta = true;
+        GetClassNameW(h, c->classe, 64);
+        return FALSE;
+    }
+    bool cercaApp(std::wstring* classe = nullptr) const {
+        const int cx = (schermo.left + schermo.right) / 2, sx = (int)std::round(120 * dpi), h = (int)std::round(30 * dpi);
+        CercaCoperta c{basso ? RECT{cx - sx, schermo.bottom - h, cx + sx, schermo.bottom} : RECT{cx - sx, schermo.top, cx + sx, schermo.top + h}, false, L""};
+        EnumWindows(cercaCoperta, (LPARAM)&c);
+        if (classe) *classe = c.classe;
+        return c.coperta;
+    }
+    // compatto per la scena s: solo col notch fisso, a riposo e senza il mouse sopra
+    bool compatto(int s) const { return abilitato && coperta && modoAtt == NORMALE && aRiposo(s) && !sopraVale(); }
+
     // il mouse sopra conta solo col notch fisso: a scomparsa musica e timer li controlla il dock, e passare sopra una
     // notifica non deve lasciare aperta la musica quando la notifica finisce
     bool sopraVale() const { return sopra && abilitato; }
@@ -301,7 +356,7 @@ private:
         if (si == visibile) return;
         visibile = si;
         if (si) {
-            periodoControllo = 0;
+            periodoControllo = 0; giroCoperta = 4;   // (app sotto il notch: si guarda al primo giro)
             impostaTimerControllo(abilitato ? 50 : 250);   // mouse, musica, scadenze (lento se a scomparsa a riposo)
             sincronizzaSegni();   // (cambiati mentre era nascosto: controlla non girava)
             bersagli(true); ridisegna();
@@ -425,11 +480,15 @@ private:
         if (s != scena) { scenaPrima = scena; scena = s; tScena = adesso(); }
         float w, h, R; misura(scena, w, h, R);
         mw.obj = w; mh.obj = h; mr.obj = R;
-        my.obj = via ? h + std::round(8 * dpi) : 0;   // (anche i raccordi, alti 6 px)
+        my.obj = via ? h + std::round(8 * dpi) : compatto(scena) ? std::max(0.0f, h - std::round(FILO * dpi)) : 0;   // (anche i raccordi, alti 6 px)
+        // notch fisso (sale a filo e ridiscende sopra le app): un poco piu' lento e senza rimbalzo, chiesto dall'utente;
+        // a scomparsa resta la molla di sempre
+        my.k = abilitato ? 180 : 320; my.z = abilitato ? 0.95 : 0.76;
         distensione.obj = via && bordo() != CLASSICO ? 100.0 : 0.0;
         if (subito || scatto || !visibile || mw.x == 0) {
             mw.x = w; mh.x = h; mr.x = R; mw.v = mh.v = mr.v = 0; scenaPrima = scena;
             my.x = my.obj; my.v = 0;
+            testoVis = testoVoluto();
             distensione.x = distensione.obj; distensione.v = 0;
             return;
         }
@@ -449,6 +508,10 @@ private:
         tPrec = t;
         bool ancora = false;
         for (Molla* m : {&mw, &mh, &mr, &my}) ancora |= m->passo(dt);
+        {   // contenuti del notch fisso in movimento: via in 0,12 s, di nuovo in 0,22 s (vedi testoVis)
+            const float v = testoVoluto();
+            if (testoVis != v) { testoVis = v < testoVis ? std::max(v, testoVis - (float)(dt / 0.12)) : std::min(v, testoVis + (float)(dt / 0.22)); ancora = true; }
+        }
         // Usa la stessa scala in pixel delle altre molle, anche per la soglia di arresto.
         ancora |= distensione.passo(dt);
         if (std::fabs(livelloVis - livello) > 0.002f) { livelloVis += (livello - livelloVis) * (float)std::min(1.0, dt * 18); ancora = true; }
@@ -528,6 +591,21 @@ private:
             return;
         }
         impostaTimerControllo(50);
+        // c'e' un'app sotto il notch? (notch compatto, vedi coperta)
+        if (abilitato && modoAtt == NORMALE && ++giroCoperta >= 5) {
+            giroCoperta = 0;
+            std::wstring cl;
+            const bool trovata = cercaApp(&cl);
+            // si fa compatto solo se l'app c'e' ancora al giro dopo (finestra gia' ingrandita e ferma); torna intero subito
+            sottoDaGiri = trovata ? sottoDaGiri + 1 : 0;
+            const bool cp = trovata && (coperta || sottoDaGiri >= 2);
+            if (cp != coperta) {
+                coperta = cp;
+                if (registro) { char b[160]; snprintf(b, sizeof b, cp ? "notch: app sotto (%ls), compatto" : "notch: niente sotto, intero%ls", cl.c_str()); registro(b); }
+                bersagli();
+                c = corpo();
+            }
+        }
         // mouse
         POINT p{}; GetCursorPos(&p);
         const int m = (int)(4 * dpi);
@@ -855,9 +933,10 @@ private:
                     // dissolvenze addolcite (smoothstep): prima erano lineari, e quella in uscita durava 0,12 s
                     auto morbida = [](double k) { k = std::clamp(k, 0.0, 1.0); return (float)(k * k * (3 - 2 * k)); };
                     const float a = 1 - morbida(t / 0.16);
-                    if (a > 0 && (abilitato || !aRiposo(scenaPrima))) contenuto(scenaPrima, a);
-                    contenuto(scena, morbida((t - 0.06) / 0.24));
-                } else contenuto(scena, 1);
+                    const float tv = morbida(testoVis);
+                    if (a > 0 && (abilitato || !aRiposo(scenaPrima))) contenuto(scenaPrima, a * tv);
+                    contenuto(scena, morbida((t - 0.06) / 0.24) * tv);
+                } else contenuto(scena, testoVis >= 1 ? 1.0f : (float)(testoVis * testoVis * (3 - 2 * testoVis)));
                 rt->PopLayer();
                 strato->Release();
             }
@@ -965,7 +1044,7 @@ private:
                 else if (simboloAvviso == sensori::S_CUFFIE) cuffie(cx, cy, a);
                 else puntina(cx, cy, a, avvisoAcceso);
                 const float xt = x0 + (AV_SIMBOLO + AV_SPAZIO) * d;
-                scrivi(testoAvviso, fPiccolo, {xt, 0, std::min(xt + tw + 4 * d, L + w - AV_MARGINE * d / 2), h}, a);
+                scrivi(testi::latino(testoAvviso), fPiccolo, {xt, 0, std::min(xt + tw + 4 * d, L + w - AV_MARGINE * d / 2), h}, a);
                 break;
             }
             case MUSICA: {
@@ -1405,7 +1484,7 @@ private:
             if (i == MAX_VISTI - 1 && scaffale.size() > (size_t)MAX_VISTI) { wchar_t b[24]; swprintf(b, 24, L"+%d", (int)(scaffale.size() - MAX_VISTI + 1)); nome = b; }
             DWRITE_TEXT_ALIGNMENT al = fPiccolo->GetTextAlignment();
             fPiccolo->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            scrivi(nome, fPiccolo, {r.left + 2 * d, r.top + 40 * d, r.right - 2 * d, r.bottom}, 0.85f * a);
+            scrivi(testi::latino(nome), fPiccolo, {r.left + 2 * d, r.top + 40 * d, r.right - 2 * d, r.bottom}, 0.85f * a);
             fPiccolo->SetTextAlignment(al);
         }
     }
@@ -1486,8 +1565,8 @@ private:
             nota((rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2, a);
         }
         const float tx = L + 100 * d, tr = L + w - 22 * d;
-        scrivi(brano.titolo.empty() ? std::wstring(testi::t(L"In riproduzione", L"Now playing")) : brano.titolo, fTitolo, {tx, 14 * d, tr - 22 * d, 34 * d}, a);
-        scrivi(brano.artista, fPiccolo, {tx, 34 * d, tr, 50 * d}, 0.62f * a);
+        scrivi(brano.titolo.empty() ? std::wstring(testi::t(L"In riproduzione", L"Now playing")) : testi::latino(brano.titolo), fTitolo, {tx, 14 * d, tr - 22 * d, 34 * d}, a);
+        scrivi(testi::latino(brano.artista), fPiccolo, {tx, 34 * d, tr, 50 * d}, 0.62f * a);
         barrette(tr - 13 * d, 24 * d, 13 * d, a);   // (stessa posizione di zonaBarrette)
         for (int i = 0; i < 3; i++) {
             const D2D1_POINT_2F c = centroTasto(i);
@@ -1596,9 +1675,9 @@ private:
             }
         }
         const float tx = ix + il + NOT_SPAZIO * d, tr = L + w - NOT_DESTRA * d;
-        scrivi(nApp.empty() ? std::wstring(testi::t(L"Notifica", L"Notification")) : nApp, fPiccolo, {tx, 12 * d, tr - 26 * d, 28 * d}, 0.6f * a);
-        scrivi(nTitolo, fTitolo, {tx, 28 * d, tr, 48 * d}, a);
-        scrivi(nTesto, fTesto, {tx, 48 * d, tr, 66 * d}, 0.8f * a);
+        scrivi(nApp.empty() ? std::wstring(testi::t(L"Notifica", L"Notification")) : testi::latino(nApp), fPiccolo, {tx, 12 * d, tr - 26 * d, 28 * d}, 0.6f * a);
+        scrivi(testi::latino(nTitolo), fTitolo, {tx, 28 * d, tr, 48 * d}, a);
+        scrivi(testi::latino(nTesto), fTesto, {tx, 48 * d, tr, 66 * d}, 0.8f * a);
         if (mouseDentro) {   // la x per toglierla, solo col mouse sopra
             const float cx = L + w - 24 * d, cy = 20 * d;
             colore(1, 1, 1, (sopraX ? 0.26f : 0.13f) * a);

@@ -6,6 +6,7 @@
 #include "vetro.h"
 #include "menu.h"
 #include "altrui.h"
+#include "pool.h"
 #include <windowsx.h>
 #include <vector>
 #include <functional>
@@ -150,11 +151,14 @@ public:
         }
     }
 
-    bool messaggio(HWND, UINT m, WPARAM w, LPARAM l, LRESULT& r) {
+    bool messaggio(HWND hw, UINT m, WPARAM w, LPARAM l, LRESULT& r) {
         r = 0;
         switch (m) {
             case WM_PAINT: disegna(); return true;
             case WM_ICONA_LETTA: {   // pixel dell'icona di una ridotta, dal thread di lettura
+                // (solo un puntatore consegnato davvero dal thread di lettura: un WM_APP+31 mandato da un altro processo
+                // faceva liberare un indirizzo a caso, revisione profonda B-02)
+                if (!consegna::riprendi(hw, m, (const void*)l)) return true;
                 std::unique_ptr<IconaLetta> ris((IconaLetta*)l);
                 const auto it = iconePx.find(ris->h);
                 // (solo se la voce aspetta ancora quella lettura: finestra sparita o HWND riusato da un altro processo, no)
@@ -191,7 +195,7 @@ public:
                     disegna();
                 }
                 else if (!el.empty() && (w == VK_RIGHT || w == VK_TAB || w == VK_DOWN)) { sopra = (sopra + 1) % (int)el.size(); disegna(); }
-                else if (!el.empty() && (w == VK_LEFT || w == VK_UP)) { sopra = (sopra - 1 + (int)el.size()) % (int)el.size(); disegna(); }
+                else if (!el.empty() && (w == VK_LEFT || w == VK_UP)) { sopra = sopra < 0 ? (int)el.size() - 1 : (sopra - 1 + (int)el.size()) % (int)el.size(); disegna(); }   // (senza scelta: l'ultima, non la penultima, B-07)
                 return true;
             // un'altra finestra in primo piano: si chiude senza scegliere. Non se si sta gia' chiudendo con una scelta
             // (Alt lasciato): la scelta si perdeva e si tornava alla finestra di prima
@@ -248,7 +252,7 @@ private:
             auto* r = new IconaLetta{v.h, v.pid, {}};
             r->p.pid = v.pid;
             if (!v.src.empty()) l->leggi(v.src, r->p.px, r->p.w, r->p.h);
-            if (!PostMessageW(l->dest, WM_ICONA_LETTA, 0, (LPARAM)r)) delete r;
+            if (!consegna::posta(l->dest, WM_ICONA_LETTA, 0, r)) delete r;
         }
         if (SUCCEEDED(co)) CoUninitialize();
         return 0;
@@ -388,7 +392,8 @@ private:
         for (auto& e : el) {
             if (!e.ridotta) continue;
             const auto r = attuale(e, k);
-            const float a = (float)std::clamp(k, 0.0, 1.0), rr = std::max(8.0f, (float)raggio::vetro());
+            // (raggio::vetro() e' a 96 DPI: per lo schermo della panoramica va moltiplicato, a 200% era la meta', G-08)
+            const float a = (float)std::clamp(k, 0.0, 1.0), rr = std::max(8.0f, (float)raggio::vetro()) * d;
             v.pen->SetColor(D2D1::ColorF(0.11f, 0.11f, 0.13f, 0.82f * a));
             v.rt->FillRoundedRectangle({r, rr, rr}, v.pen);
             v.pen->SetColor(D2D1::ColorF(1, 1, 1, 0.14f * a));

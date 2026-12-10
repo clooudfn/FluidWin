@@ -562,9 +562,9 @@ private:
             v.rt->FillRoundedRectangle({{ix, iy, ix + il, iy + il}, 9 * d, 9 * d}, v.pen);
         }
         const float tx = ix + il + 14 * d, tr = W - 40 * d;
-        v.testo(attuale.app.empty() ? std::wstring(testi::t(L"Notifica", L"Notification")) : attuale.app, fApp, {tx, 12 * d, tr, 28 * d}, tenue);
-        v.testo(attuale.titolo, fTitolo, {tx, 28 * d, tr + 24 * d, 48 * d}, ink);
-        v.testo(attuale.testo, fTesto, {tx, 48 * d, tr + 24 * d, 68 * d}, v.inchiostro(0.8f));
+        v.testo(attuale.app.empty() ? std::wstring(testi::t(L"Notifica", L"Notification")) : testi::latino(attuale.app), fApp, {tx, 12 * d, tr, 28 * d}, tenue);
+        v.testo(testi::latino(attuale.titolo), fTitolo, {tx, 28 * d, tr + 24 * d, 48 * d}, ink);
+        v.testo(testi::latino(attuale.testo), fTesto, {tx, 48 * d, tr + 24 * d, 68 * d}, v.inchiostro(0.8f));
         if (dentro) {   // la x per toglierla, solo col mouse sopra
             const float cx = W - 18 * d, cy = 17 * d;
             v.pen->SetColor(v.scuro ? D2D1::ColorF(1, 1, 1, sopraX ? 0.25f : 0.12f) : D2D1::ColorF(0, 0, 0, sopraX ? 0.14f : 0.07f));

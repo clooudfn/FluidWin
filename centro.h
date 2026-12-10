@@ -271,6 +271,38 @@ inline auto Motore::cediPannello() -> void {
 
 // ritorno dalle impostazioni: il centro di controllo si riapre gia' grande dove le impostazioni sono rientrate, il
 // vetro subito (prende il posto del loro) e il contenuto in dissolvenza
+inline auto Motore::provaPiastrellaImpostazioni() -> void {
+    if (pannelloTipo != P_CONTROLLO) { scrivi("prova: piastrella delle impostazioni senza centro di controllo"); return; }
+    eseguiPannello({{}, A_FLUIDWIN, 0});
+}
+
+// Impostazioni chieste da fuori (menu del dock, ricerca, icona di notifica, seconda istanza): la stessa pagina del
+// centro di controllo, che si apre e intanto si allarga. Prima erano una finestra a parte, con il vetro acrilico, al
+// centro dello schermo e con un'altra barra laterale: la stessa finestra aveva due aspetti (segnalato dall'utente,
+// 8/12/2026). false: il centro non si puo' aprire (dock spento, schermo intero) e restano una finestra a parte
+inline auto Motore::apriImpostazioniDaFuori() -> bool {
+    if (!attivo || nascostoSchermoIntero) return false;
+    if (lAperto) { if (!lChiusura) chiudiLauncher(); apriDopo(3, 0); return true; }   // (prima si chiude il launcher)
+    if (pannelloTipo == P_CONTROLLO && !pChiusura && paginaImpostazioni) {   // gia' aperte: vengono davanti
+        prendiFuoco(pannello);
+        if (ingressoImpostazioni) if (const HWND h = ingressoImpostazioni()) SetFocus(h);
+        return true;
+    }
+    if (pannelloTipo != P_CONTROLLO || pChiusura || pDissolvi < 0) {
+        if (pannelloTipo != P_NESSUNO && pannelloTipo != P_CONTROLLO) nascondiPannello();   // (un'altra vista)
+        apriPannello(P_CONTROLLO);   // (se si stava chiudendo torna indietro)
+    }
+    if (pannelloTipo != P_CONTROLLO || pChiusura) return false;
+    if (paginaImpostazioni) {   // ripreso mentre si chiudeva dalla pagina: e' gia' larga, A_FLUIDWIN la stringerebbe
+        prendiFuoco(pannello);
+        if (ingressoImpostazioni) if (const HWND h = ingressoImpostazioni()) SetFocus(h);
+        return true;
+    }
+    scrivi("impostazioni: chieste da fuori, pagina del centro di controllo");
+    eseguiPannello({{}, A_FLUIDWIN, 0});
+    return true;
+}
+
 inline auto Motore::riapriControllo() -> void {
     if (pannelloTipo != P_NESSUNO) nascondiPannello();   // (aperto nel frattempo, o ancora in dissolvenza)
     apriPannello(P_CONTROLLO);
@@ -723,7 +755,9 @@ inline auto Motore::evidenzia(int e, const D2D1_RECT_F& r, bool scuro, float rag
 }
 
 inline auto Motore::scrivi(const std::wstring& s, IDWriteTextFormat* f, const D2D1_RECT_F& r) -> void {
-    dc->DrawText(s.c_str(), (UINT32)s.size(), f, r, pennello, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    // (in arabo il testo latino delle app, dei file e delle notifiche si isola: vedi testi::latino)
+    const std::wstring v = testi::latino(s);
+    dc->DrawText(v.c_str(), (UINT32)v.size(), f, r, pennello, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
 inline auto Motore::chevronDestra(float x, float cy) -> void { linea(-2, -4, 2, 0, x, cy, 1.8f); linea(2, 0, -2, 4, x, cy, 1.8f); }
@@ -1751,7 +1785,8 @@ inline auto Motore::disegnaWidget(bool scuro, D2D1_COLOR_F ink) -> void {
         pennello->SetColor(ink);
         // due righe al massimo: quello che non entra finisce con i puntini
         IDWriteTextLayout* lay = nullptr;
-        if (SUCCEEDED(fdw->CreateTextLayout(nz.titolo.c_str(), (UINT32)nz.titolo.size(), fmtNotizia, PW - 2 * m - 44 * dpi, 34 * dpi, &lay))) {
+        const std::wstring titoloN = testi::latino(nz.titolo);   // (in arabo il titolo latino si isola)
+        if (SUCCEEDED(fdw->CreateTextLayout(titoloN.c_str(), (UINT32)titoloN.size(), fmtNotizia, PW - 2 * m - 44 * dpi, 34 * dpi, &lay))) {
             dc->DrawTextLayout({m, y + 6 * dpi}, lay, pennello, D2D1_DRAW_TEXT_OPTIONS_CLIP); lay->Release();
         }
         pennello->SetColor(tenue);
@@ -1835,8 +1870,7 @@ inline auto Motore::carattereCitta(wchar_t c) -> void {
             if (HANDLE g = GetClipboardData(CF_UNICODETEXT)) {
                 // (mai oltre il blocco: un testo senza terminatore faceva leggere memoria dopo la fine, S2)
                 if (const wchar_t* t = (const wchar_t*)GlobalLock(g)) {
-                    const size_t n = GlobalSize(g) / sizeof(wchar_t);
-                    for (size_t k = 0; k < n && t[k] && t[k] != L'\r' && t[k] != L'\n' && wTesto.size() < 60; k++) if (t[k] >= 32) wTesto += t[k];
+                    testi::primaRiga(t, GlobalSize(g) / sizeof(wchar_t), wTesto, 60);
                     GlobalUnlock(g);
                 }
             }
@@ -2316,6 +2350,100 @@ inline auto Motore::apriAppSfondo(const AppSfondo& a) -> void {
     }
 }
 
+// FluidWin stesso (ha il suo Esci), Sicurezza di Windows e i componenti di Windows (si gestiscono dal loro pannello)
+// non si chiudono da qui
+inline auto Motore::chiudibile(const AppSfondo& a) -> bool {
+    return !a.avvio.empty() && a.avvio != L"*fluidwin" && a.avvio != L"windowsdefender:";
+}
+
+// processi con quell'eseguibile (percorso in minuscolo, come in elencaAppSfondo), solo nella sessione di FluidWin
+inline auto Motore::processiDi(const std::wstring& exe) -> std::vector<DWORD> {
+    std::vector<DWORD> r;
+    DWORD sessione = 0; ProcessIdToSessionId(GetCurrentProcessId(), &sessione);
+    HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (sn == INVALID_HANDLE_VALUE) return r;
+    PROCESSENTRY32W pe{}; pe.dwSize = sizeof(pe);
+    if (Process32FirstW(sn, &pe)) do {
+        DWORD s = 0;
+        if (pe.th32ProcessID == GetCurrentProcessId() || !ProcessIdToSessionId(pe.th32ProcessID, &s) || s != sessione) continue;
+        if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID)) {
+            wchar_t b[MAX_PATH]; DWORD n = MAX_PATH;
+            if (QueryFullProcessImageNameW(p, 0, b, &n) && minuscolo(b) == exe) r.push_back(pe.th32ProcessID);
+            CloseHandle(p);
+        }
+    } while (Process32NextW(sn, &pe));
+    CloseHandle(sn);
+    return r;
+}
+
+// Nel thread di lavoro (aspetta fino a qualche secondo). Gentile: a ogni finestra di primo livello dei processi
+// (anche nascoste: le app del vassoio vivono li') WM_QUERYENDSESSION e WM_ENDSESSION con ENDSESSION_CLOSEAPP, come fa
+// il Gestore riavvii di Windows quando un'app deve chiudersi, poi WM_CLOSE. Molte app del vassoio a WM_CLOSE da sole si
+// rimettono nel vassoio, ma all'uscita da Windows escono. Sempre con limite di tempo: un'app bloccata non ferma niente.
+// Forzata: TerminateProcess (come "Termina attivita'": quello che non e' salvato si perde; per questo e' il secondo passo)
+inline auto Motore::chiudiProcessi(const std::wstring& exe, bool forza) -> int {
+    const std::vector<DWORD> pid = processiDi(exe);
+    if (pid.empty()) return 0;
+    std::vector<HANDLE> attesa; bool negato = false;
+    for (const DWORD p : pid) {
+        HANDLE x = OpenProcess(SYNCHRONIZE | (forza ? PROCESS_TERMINATE : 0), FALSE, p);
+        if (!x) { negato = true; continue; }
+        if (forza && !TerminateProcess(x, 1)) negato = true;
+        if (attesa.size() < MAXIMUM_WAIT_OBJECTS) attesa.push_back(x); else CloseHandle(x);
+    }
+    if (!forza) {
+        struct Dati { const std::vector<DWORD>* pid; std::vector<HWND> fin; } d{&pid, {}};
+        EnumWindows([](HWND w, LPARAM l) -> BOOL {
+            auto* dd = reinterpret_cast<Dati*>(l);
+            DWORD p = 0; GetWindowThreadProcessId(w, &p);
+            if (std::find(dd->pid->begin(), dd->pid->end(), p) != dd->pid->end()) dd->fin.push_back(w);
+            return TRUE;
+        }, (LPARAM)&d);
+        const ULONGLONG fine = GetTickCount64() + 4000;   // (tante finestre nascoste: al massimo 4 s in tutto)
+        for (const HWND w : d.fin) {
+            if (GetTickCount64() > fine) break;
+            if (!IsWindow(w)) continue;
+            DWORD_PTR si = 0;
+            if (!SendMessageTimeoutW(w, WM_QUERYENDSESSION, 0, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG, 1000, &si)) {
+                if (GetLastError() == ERROR_ACCESS_DENIED) negato = true;   // (UIPI: app avviata come amministratore)
+                continue;
+            }
+            // (se rifiuta, per esempio con un documento da salvare, niente fine sessione: WM_CLOSE le fa chiedere)
+            if (si) SendMessageTimeoutW(w, WM_ENDSESSION, TRUE, ENDSESSION_CLOSEAPP, SMTO_ABORTIFHUNG, 1000, nullptr);
+            PostMessageW(w, WM_CLOSE, 0, 0);
+        }
+    }
+    if (!attesa.empty()) WaitForMultipleObjects((DWORD)attesa.size(), attesa.data(), TRUE, 3000);
+    for (const HANDLE x : attesa) CloseHandle(x);
+    if (processiDi(exe).empty()) return 0;
+    return negato ? 2 : 1;
+}
+
+inline auto Motore::chiudiAppSfondo(const std::wstring& exe, const std::wstring& nome, bool forza, HWND h) -> void {
+    if (lavoroChiusura || exe.empty()) return;
+    lavoroChiusura = true;
+    if (registro) { char b[400]; snprintf(b, 400, "in background: chiusura %s di %ls", forza ? "forzata" : "gentile", exe.c_str()); scrivi(b); }
+    auto esito = std::make_shared<int>(0);
+    inSottofondo([exe, forza, esito] { *esito = chiudiProcessi(exe, forza); }, [this, exe, nome, esito, h] {
+        lavoroChiusura = false;
+        if (registro) { char b[400]; snprintf(b, 400, "in background: %ls %s", exe.c_str(), *esito == 0 ? "chiusa" : *esito == 1 ? "ancora aperta" : "non si puo' chiudere"); scrivi(b); }
+        if (*esito == 0) sfondoResistenti.erase(exe); else sfondoResistenti.insert(exe);
+        leggiAppSfondo();   // (chiusa: sparisce dall'elenco)
+        // ancora aperta e pannello ancora qui: si chiede subito se forzare; a pannello chiuso lo offre il tasto destro
+        if (*esito == 0 || pannelloTipo != P_SFONDO || pChiusura || !IsWindow(h)) return;
+        POINT c; GetCursorPos(&c);
+        if (*esito == 2) {
+            menuScheda({menu::titolo(testi::t(L"Non si può chiudere: è avviata come amministratore", L"Can't close it: it runs as administrator")),
+                        menu::voce(testi::t(L"OK", L"OK"), 1)}, c, h);
+            return;
+        }
+        wchar_t t[300]; swprintf(t, 300, testi::t(L"%ls non si è chiusa", L"%ls didn't close"), testi::isola(nome).c_str());
+        const UINT s = menuScheda({menu::titolo(t), menu::voce(testi::t(L"Forza chiusura", L"Force quit"), 1),
+                                   menu::voce(testi::t(L"Lascia aperta", L"Leave it open"), 2)}, c, h);
+        if (s == 1) chiudiAppSfondo(exe, nome, true, h);
+    });
+}
+
 inline auto Motore::eseguiPannello(const Elemento& e) -> void {
     switch (e.azione) {
         case A_APP:          chiudiPannello(); if (e.indice < (int)appSfondo.size()) apriAppSfondo(appSfondo[e.indice]); break;
@@ -2342,9 +2470,14 @@ inline auto Motore::eseguiPannello(const Elemento& e) -> void {
                 if (lato == 2) spazioW = schermo.right - (centroSeparato ? baseVetroCentro.right + staccoBase : rettPannello.left) - 16;
                 else if (lato == 3) spazioW = (centroSeparato ? baseVetroCentro.left - staccoBase : rettPannello.right) - schermo.left - 16;
 
-                const LONG obiettivoW = LONG(std::lround(std::max(PW + larghezzaExtraImpostazioni * dpi, LARGHEZZA_IMPOSTAZIONI * dpi)));
+                // PW e' la larghezza del momento, con la parte delle impostazioni ancora in animazione (allinea/
+                // posizionaPannello): la base e' senza. Riaperte mentre tornavano al centro di controllo (Esc, poi
+                // subito il menu del dock) l'obiettivo si calcolava dalla larghezza a meta' e la pagina restava stretta
+                // di quel tanto (prova: 1062 invece di 1170 px)
+                const float pwBase = std::max(0.0f, PW - (float)std::max(0.0, extraImpostazioni));
+                const LONG obiettivoW = LONG(std::lround(std::max(pwBase + larghezzaExtraImpostazioni * dpi, LARGHEZZA_IMPOSTAZIONI * dpi)));
                 const LONG larghezzaEspansa = std::min({LONG(larghezzaSuperficieCentro), std::max(LONG(PWMAX), spazioW), obiettivoW});
-                extraImpostazioniObiettivo = float(std::max(0L, larghezzaEspansa - LONG(PW)));
+                extraImpostazioniObiettivo = float(std::max(0L, larghezzaEspansa - LONG(std::lround(pwBase))));
 
                 const float hIdeale = std::min(PHMAX, std::round(ALTEZZA_IMPOSTAZIONI * dpi));
                 float salita = 0.0f;
@@ -2568,9 +2701,17 @@ inline LRESULT CALLBACK Motore::procPannello(HWND h, UINT m, WPARAM w, LPARAM l)
             if (e < 0 || d->elementi[e].azione != A_APP) return 0;
             POINT pt{(LONG)x, (LONG)y}; ClientToScreen(h, &pt);
             const int indice = d->elementi[e].indice;
-            const std::wstring exe = indice >= 0 && indice < (int)d->appSfondo.size() ? d->appSfondo[indice].exe : L"";
-            const int s = (int)d->menuScheda({menu::voce(testi::t(L"Apri", L"Open"), 1), menu::separatore(),
-                                               menu::voce(testi::t(L"Altre opzioni (pannello di Windows)", L"More options (Windows panel)"), 2)}, pt, h);
+            const bool c = indice >= 0 && indice < (int)d->appSfondo.size();
+            const std::wstring exe = c ? d->appSfondo[indice].exe : L"", nome = c ? d->appSfondo[indice].nome : L"";
+            // Chiudi (gentile) o, se non si e' chiusa prima, Forza chiusura (vedi chiudiAppSfondo)
+            const bool resistente = d->sfondoResistenti.count(exe) > 0;
+            std::vector<menu::Voce> vv{menu::voce(testi::t(L"Apri", L"Open"), 1)};
+            if (c && chiudibile(d->appSfondo[indice]))
+                vv.push_back(menu::voce(resistente ? testi::t(L"Forza chiusura", L"Force quit") : testi::t(L"Chiudi", L"Close"), resistente ? 4 : 3));
+            vv.push_back(menu::separatore());
+            vv.push_back(menu::voce(testi::t(L"Altre opzioni (pannello di Windows)", L"More options (Windows panel)"), 2));
+            const int s = (int)d->menuScheda(vv, pt, h);
+            if (s == 3 || s == 4) { d->chiudiAppSfondo(exe, nome, s == 4, h); return 0; }
             // nel frattempo l'elenco puo' essere stato riletto (in ordine di nome): si ritrova la stessa app
             if (s == 1) {
                 for (size_t k = 0; k < d->appSfondo.size(); k++)
@@ -2700,8 +2841,9 @@ inline auto Motore::suTimerDopo() -> void {
     if (!pronto && adesso() - dopoT0 < 1.0) return;   // (al massimo un secondo: poi si apre comunque)
     KillTimer(icone, TIMER_DOPO);
     const int cosa = dopo; dopo = 0;
-    if (cosa == 1) apriLauncher();
+    if (cosa == 1) apriLauncher(dopoTipo != 0);
     else if (cosa == 2) apriCentro(dopoTipo);
+    else if (cosa == 3 && !apriImpostazioniDaFuori() && impostazioni) impostazioni(nullptr);
 }
 
 }  // namespace dock

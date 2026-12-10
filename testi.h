@@ -88,6 +88,25 @@ inline const wchar_t* locale() {
     static const wchar_t* n[N_LINGUE] = {L"it-IT", L"en-US", L"es-ES", L"fr-FR", L"de-DE", L"pt-BR", L"ar-EG", L"tr-TR"};
     return n[attuale()];
 }
+
+// Ora a 12 ore con AM/PM (issue #60): interruttore delle impostazioni, di serie come in Windows. Atomico perche' l'ora
+// dei widget si scrive nel thread della rete
+inline std::atomic<bool>& dodici() { static std::atomic<bool> d{false}; return d; }
+inline bool dodiciWindows() {
+    wchar_t b[4] = L"";   // LOCALE_ITIME: "0" 12 ore, "1" 24 ore (formato dell'ora scelto dall'utente in Windows)
+    return GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME, b, 4) > 0 && b[0] == L'0';
+}
+inline std::wstring ora(int h, int m) {
+    wchar_t b[32];
+    if (!dodici().load(std::memory_order_relaxed)) { swprintf(b, 32, L"%02d:%02d", h, m); return b; }
+    // AM e PM nella lingua di FluidWin (inglese AM/PM, arabo "ص"/"م", turco OO/OS); italiano, spagnolo, francese,
+    // tedesco e portoghese in Windows li hanno vuoti (provato con GetLocaleInfoEx): li' "AM" e "PM"
+    wchar_t ind[16] = L"";
+    if (GetLocaleInfoEx(locale(), h < 12 ? LOCALE_S1159 : LOCALE_S2359, ind, 16) <= 0 || !ind[0]) wcscpy(ind, h < 12 ? L"AM" : L"PM");
+    swprintf(b, 32, L"%d:%02d %ls", (h + 11) % 12 + 1, m, ind);
+    return b;
+}
+
 // codice di due lettere (ricerca delle citta' del meteo)
 inline const wchar_t* codice() {
     static const wchar_t* n[N_LINGUE] = {L"it", L"en", L"es", L"fr", L"de", L"pt", L"ar", L"tr"};
@@ -122,6 +141,30 @@ inline std::wstring isola(const std::wstring& s) {
     for (const wchar_t c : s) if (!((c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069))) r += c;
     r += (wchar_t)0x202C;
     return r;
+}
+
+// Prima riga di un testo degli appunti (CF_UNICODETEXT gia' bloccato, n = unita' nel blocco) aggiunta a s finche' s non
+// arriva a massimo. Mai oltre il blocco (un'app puo' mettere un testo senza terminatore: il launcher leggeva memoria
+// dopo la fine, revisione profonda B-01) e mai mezza coppia surrogata (un'emoji tagliata a meta' al limite)
+inline void primaRiga(const wchar_t* t, size_t n, std::wstring& s, size_t massimo) {
+    n = std::min<size_t>(n, 4096);   // (un blocco enorme di soli caratteri di controllo non si percorre tutto)
+    for (size_t k = 0; k < n && t[k] && t[k] != L'\r' && t[k] != L'\n' && s.size() < massimo; k++) {
+        if (t[k] < 32 || t[k] == 127) continue;
+        if (IS_HIGH_SURROGATE(t[k])) {
+            if (k + 1 >= n || !IS_LOW_SURROGATE(t[k + 1]) || s.size() + 2 > massimo) break;
+            s += t[k]; s += t[++k];
+        } else if (!IS_LOW_SURROGATE(t[k])) s += t[k];
+    }
+}
+
+// Testo senza lettere arabe o ebraiche (una voce del menu di Windows in un'altra lingua, il nome di un'app) disegnato
+// con la direzione dell'arabo: la punteggiatura in fondo passava in testa ("Proprieta'" -> "'Proprieta", "Apri con..."
+// -> "...Apri con"). Lo si isola come testo da sinistra a destra; quello con lettere arabe resta com'e'
+inline std::wstring latino(const std::wstring& s) {
+    if (!rtl() || (!s.empty() && s[0] == L'\x202A')) return s;   // (gia' isolato: niente doppio giro)
+    for (const wchar_t c : s)
+        if ((c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF)) return s;
+    return isola(s);
 }
 
 // Allineamento di un formato di testo, da usare al posto di SetTextAlignment. In arabo la direzione e' da destra a

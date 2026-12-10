@@ -138,10 +138,15 @@ public:
             fin.aggiornaTema();
         }
         obj = r; acceso = true; uscendo = false; sottoDi = sotto;
-        vetro::battito(fin.fin, 1);
+        avvia();
     }
-    void togli() { if (acceso && !uscendo) { uscendo = true; vetro::battito(fin.fin, 1); } }
-    void subito() { acceso = false; uscendo = false; if (fin.fin) { vetro::fermaBattito(fin.fin, 1); ShowWindow(fin.fin, SW_HIDE); } }
+    void togli() { if (acceso && !uscendo) { uscendo = true; avvia(); } }
+    void subito() { acceso = false; uscendo = false; if (fin.fin) { ferma(); ShowWindow(fin.fin, SW_HIDE); } }
+    // Battito acceso e spento da qui: ripartendo da fermo il tempo del fotogramma prima e' "adesso". Prima tPrec restava
+    // all'ultima animazione (anche minuti prima) e il primo passo saltava sempre di 34 ms (revisione profonda G-05)
+    void avvia() { if (!inMoto) { tPrec = vetro::secondi(); inMoto = true; } vetro::battito(fin.fin, 1); }
+    void ferma() { inMoto = false; vetro::fermaBattito(fin.fin, 1); }
+    bool inMoto = false;
 
     bool messaggio(HWND, UINT m, WPARAM w, LPARAM, LRESULT& r) {
         r = 0;
@@ -171,7 +176,7 @@ private:
         return true;
     }
     void passo() {
-        if (!acceso) { vetro::fermaBattito(fin.fin, 1); return; }   // (battito arrivato dopo la chiusura: vedi Riquadro::passo)
+        if (!acceso) { ferma(); return; }   // (battito arrivato dopo la chiusura: vedi Riquadro::passo)
         const double t = vetro::secondi(), dt = std::clamp(t - tPrec, 0.001, 0.034); tPrec = t;
         bool ancora = false;
         if (uscendo) {   // si stringe verso il centro e sfuma
@@ -191,7 +196,7 @@ private:
                       sottoDi && IsWindow(sottoDi) ? sottoDi : HWND_TOPMOST, SWP_SHOWWINDOW);
         fin.alfa(k);
         disegna();
-        if (!ancora) vetro::fermaBattito(fin.fin, 1);
+        if (!ancora) ferma();
     }
     void disegna() {
         if (!fin.inizia(0.6f)) return;

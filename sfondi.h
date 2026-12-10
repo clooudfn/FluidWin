@@ -378,13 +378,15 @@ inline bool scegli(int i, HWND dest, UINT msg, std::function<void(bool)> fatto) 
 }
 
 
-// Miniatura (w x h, riempita e tagliata al centro) di un JPG/PNG in memoria o su disco, come bitmap per rt
-inline ID2D1Bitmap* miniatura(ID2D1RenderTarget* rt, const void* dati, DWORD n, const std::wstring& file, UINT w, UINT h) {
-    if (!rt) return nullptr;
+// Pixel della miniatura (w x h, riempita e tagliata al centro) di un JPG/PNG in memoria o su disco, gia' decodificati
+// in memoria (PBGRA): la decodifica e' la parte lenta (23-25 ms per quattro sfondi, misurato) e non dipende dal render
+// target, quindi chi la tiene da parte rifa' la bitmap D2D per un render target nuovo quasi gratis (vedi miniatura)
+inline IWICBitmap* pixelMiniatura(const void* dati, DWORD n, const std::wstring& file, UINT w, UINT h) {
+    if (!w || !h) return nullptr;
     IWICImagingFactory* wic = nullptr;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) || !wic) return nullptr;
     IWICStream* st = nullptr; IWICBitmapDecoder* dec = nullptr; IWICBitmapFrameDecode* fr = nullptr;
-    IWICBitmapClipper* cl = nullptr; IWICBitmapScaler* sc = nullptr; IWICFormatConverter* cv = nullptr; ID2D1Bitmap* out = nullptr;
+    IWICBitmapClipper* cl = nullptr; IWICBitmapScaler* sc = nullptr; IWICFormatConverter* cv = nullptr; IWICBitmap* out = nullptr;
     HRESULT hr = E_FAIL;
     if (dati) {
         if (SUCCEEDED(wic->CreateStream(&st)) && SUCCEEDED(st->InitializeFromMemory((BYTE*)dati, n)))
@@ -405,9 +407,16 @@ inline ID2D1Bitmap* miniatura(ID2D1RenderTarget* rt, const void* dati, DWORD n, 
         if (SUCCEEDED(hr)) hr = cl->Initialize(sc, &rc);
         if (SUCCEEDED(hr)) hr = wic->CreateFormatConverter(&cv);
         if (SUCCEEDED(hr)) hr = cv->Initialize(cl, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom);
-        if (SUCCEEDED(hr)) rt->CreateBitmapFromWicBitmap(cv, nullptr, &out);
+        if (SUCCEEDED(hr)) wic->CreateBitmapFromSource(cv, WICBitmapCacheOnLoad, &out);
     }
     for (IUnknown* u : {(IUnknown*)cv, (IUnknown*)sc, (IUnknown*)cl, (IUnknown*)fr, (IUnknown*)dec, (IUnknown*)st, (IUnknown*)wic}) if (u) u->Release();
+    return out;
+}
+
+// la bitmap per rt dai pixel gia' decodificati (pixelMiniatura)
+inline ID2D1Bitmap* miniatura(ID2D1RenderTarget* rt, IWICBitmap* px) {
+    ID2D1Bitmap* out = nullptr;
+    if (rt && px) rt->CreateBitmapFromWicBitmap(px, nullptr, &out);
     return out;
 }
 

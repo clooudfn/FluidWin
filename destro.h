@@ -36,6 +36,13 @@ inline bool vistaShell(POINT pt) {
     if (!h) return false;
     wchar_t c[64] = L"", p[64] = L"", r[64] = L"";
     GetClassNameW(h, c, 64);
+    // icone del desktop nascoste (Visualizza > Mostra icone del desktop spento): Explorer nasconde la lista delle icone
+    // (SysListView32) e sotto il punto resta la vista stessa, SHELLDLL_DefView in Progman (misurato con
+    // ChildWindowFromPointEx). Prima qui non si riconosceva e il clic andava al menu di Windows (segnalato dall'utente)
+    if (!wcscmp(c, L"SHELLDLL_DefView")) {
+        GetClassNameW(GetAncestor(h, GA_ROOT), r, 64);
+        return !wcscmp(r, L"Progman") || !wcscmp(r, L"WorkerW");
+    }
     HWND padre = GetParent(h);
     if (!padre) return false;
     GetClassNameW(padre, p, 64);
@@ -331,8 +338,13 @@ inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const c
         // rettangolo GetItemPosition + GetSpacing, che non e' quello dell'icona: misurato su un'icona del desktop
         // (sviluppo\prove\prova_icone_desktop.cpp), su 1295 punti 96 erano dell'icona ma FluidWin dava il menu dello
         // sfondo, e 298 erano vuoti ma davano il menu del file (audit 1.5.0, B-01). L'indice di MSAA (da 1) e' quello
-        // della lista; si controlla col nome. Se MSAA non risponde (o il nome non torna) resta il rettangolo di prima
-        if (fv) {
+        // della lista; si controlla col nome. Se MSAA non risponde (o il nome non torna) resta il rettangolo di prima.
+        // Icone nascoste (sotto il punto la vista stessa, vedi vistaShell): nessuna icona si vede, quindi e' sempre lo
+        // sfondo, anche dove un'icona nascosta ha ancora la sua posizione (il rettangolo avrebbe dato il menu del file)
+        wchar_t sc[64] = L""; GetClassNameW(sotto, sc, 64);
+        const bool iconeNascoste = !wcscmp(sc, L"SHELLDLL_DefView");
+        if (iconeNascoste) { msaaRisposto = true; if (registro) registro("tasto destro: desktop con le icone nascoste, menu dello sfondo"); }
+        if (fv && !iconeNascoste) {
             using FnPunto = HRESULT (WINAPI*)(POINT, IAccessible**, VARIANT*);
             using FnFinestra = HRESULT (WINAPI*)(IAccessible*, HWND*);
             static const HMODULE oleacc = LoadLibraryExW(L"oleacc.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);   // (solo da System32, non dalla cartella dell'exe; sempre in Windows; mai liberata: vive quanto FluidWin)

@@ -5,6 +5,7 @@
 // Si chiude con Esc, con un clic fuori o perdendo il primo piano.
 #pragma once
 #include "vetro.h"
+#include "pool.h"
 #include <shobjidl.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -42,6 +43,7 @@ public:
     // icona: il rettangolo dell'icona nel dock (schermo); cartella: il percorso; latoDock: lato del dock (0 basso, 1 alto,
     // 2 sinistra, 3 destra), la pila si apre dal suo lato interno
     void apri(const RECT& icona, const std::wstring& cartella, const std::wstring& nome, int latoDock = 0) {
+        if (trascinando) return;   // (un file della pila sta ancora uscendo: vedi trascina)
         if (!v.fin && !v.crea(L"FluidWin.Pila", vetro::procedura<Pila>, this, true)) return;
         dir = cartella; titolo = nome;
         v.aggiornaTema();
@@ -77,11 +79,12 @@ public:
 
     void chiudi() { if (stato == 1 || stato == 2) { stato = 3; t0 = vetro::ms(); vetro::battito(v.fin, 1); } }
 
-    bool messaggio(HWND, UINT m, WPARAM w, LPARAM l, LRESULT& r) {
+    bool messaggio(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& r) {
         r = 0;
         switch (m) {
             case WM_TIMER: if (w == 1) passo(); return true;
             case WM_APP + 1: raccogli(); return true;   // anteprime pronte
+            case WM_PILA_FINE: if (consegna::riprendi(h, m, (const void*)l)) fineUscita((Uscita*)l); return true;
             case WM_PAINT: disegna(); return true;
             case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && !trascinando) chiudi(); return true;
             case WM_KEYDOWN: if (w == VK_ESCAPE) chiudi(); return true;
@@ -128,7 +131,6 @@ private:
     int x = 0, y = 0, sopra = -1, premuto = -1, px0 = 0, py0 = 0;
     int sx = 0, sy = 1;   // da dove scivola entrando (verso il dock): in basso di serie, in alto o ai lati col dock li'
     bool dentro = false, trascinando = false;
-    Fonte fonte;
 
     void libera() { for (auto& f : file) if (f.anteprima) f.anteprima->Release(); file.clear(); }
 
@@ -246,21 +248,61 @@ private:
         return -1;
     }
 
-    void trascina(int i) {
-        IShellItem* it = nullptr;
-        if (FAILED(SHCreateItemFromParsingName(file[i].percorso.c_str(), nullptr, IID_PPV_ARGS(&it)))) return;
-        IDataObject* dati = nullptr;
-        if (SUCCEEDED(it->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&dati))) && dati) {
-            ReleaseCapture();
-            trascinando = true;
-            ShowWindow(v.fin, SW_HIDE);   // (via dal mezzo: si vede dove lo si lascia)
-            DWORD effetto = 0;
-            DoDragDrop(dati, &fonte, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &effetto);
-            trascinando = false;
-            dati->Release();
-            stato = 0; vetro::fermaBattito(v.fin, 1); libera();
+    // ---- trascinamento fuori (revisione profonda G-09) ----
+    // DoDragDrop chiama il Drop dell'app dove si rilascia, fra processi e senza limite di tempo: nel thread principale
+    // un'app lenta o con un dialogo ("Sostituire il file?") fermava tutto FluidWin. Come lo scaffale del notch (voce 198)
+    // il trascinamento gira in un thread suo, che condivide l'ingresso del thread principale (la pressione e' sua) e
+    // consegna la fine con un messaggio; se l'ingresso non si condivide, lo fa il thread principale come prima
+    static constexpr UINT WM_PILA_FINE = WM_APP + 2;
+    struct Uscita { HWND fin = nullptr; DWORD threadUi = 0; std::wstring percorso; bool senzaIngresso = false; };
+
+    static void eseguiUscita(Uscita& u) {
+        const HRESULT ole = OleInitialize(nullptr);
+        IShellItem* it = nullptr; IDataObject* dati = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(u.percorso.c_str(), nullptr, IID_PPV_ARGS(&it))) && it &&
+            SUCCEEDED(it->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&dati))) && dati) {
+            const DWORD io = GetCurrentThreadId();
+            const bool altroThread = u.threadUi && u.threadUi != io;
+            const bool attaccato = altroThread && AttachThreadInput(io, u.threadUi, TRUE);
+            if (altroThread && !attaccato) u.senzaIngresso = true;   // (OLE non vedrebbe il rilascio: provato nel notch)
+            else {
+                Fonte fonte; DWORD effetto = 0;
+                DoDragDrop(dati, &fonte, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &effetto);
+                if (attaccato) AttachThreadInput(io, u.threadUi, FALSE);
+            }
         }
-        it->Release();
+        if (dati) dati->Release();
+        if (it) it->Release();
+        if (SUCCEEDED(ole)) OleUninitialize();
+    }
+
+    static DWORD WINAPI threadUscita(LPVOID p) {
+        Uscita* u = (Uscita*)p;
+        eseguiUscita(*u);
+        // la fine deve arrivare (fino ad allora la pila non si riapre): coda piena per un momento, si riprova
+        for (int i = 0; !consegna::posta(u->fin, WM_PILA_FINE, 0, u); i++) {
+            if (!IsWindow(u->fin)) { delete u; break; }
+            Sleep(i < 10 ? 100 : 500);
+        }
+        return 0;
+    }
+
+    void trascina(int i) {
+        if (trascinando || i < 0 || i >= (int)file.size()) return;
+        auto* u = new Uscita{v.fin, GetCurrentThreadId(), file[i].percorso};
+        ReleaseCapture();
+        trascinando = true;
+        ShowWindow(v.fin, SW_HIDE);   // (via dal mezzo: si vede dove lo si lascia)
+        if (HANDLE t = CreateThread(nullptr, 0, threadUscita, u, 0, nullptr)) { CloseHandle(t); return; }
+        eseguiUscita(*u);   // (thread non partito: qui, come prima)
+        fineUscita(u);
+    }
+
+    void fineUscita(Uscita* u) {
+        if (u->senzaIngresso) { u->senzaIngresso = false; u->threadUi = GetCurrentThreadId(); eseguiUscita(*u); }
+        delete u;
+        trascinando = false;
+        stato = 0; vetro::fermaBattito(v.fin, 1); libera();
     }
 
     void passo() {

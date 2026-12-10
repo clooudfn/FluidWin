@@ -15,6 +15,7 @@
 #include "raggio.h"
 #include "fabbriche.h"
 #include "testi.h"   // direzione del testo (arabo)
+#include "liquido.h" // vetro liquido degli stili 1..3
 #include <d2d1.h>
 #include <dwrite.h>
 #include <string>
@@ -41,6 +42,11 @@ inline void chiudi() { if (aperti > 0) chiudiTutti = true; }
 inline bool animazioni() { return animazioniInCorso && passoAnimazioni && animazioniInCorso(); }
 // registro di FluidWin (solo con --log): alla chiusura di ogni menu, quanto arrivavano in ritardo i movimenti del mouse
 inline void (*registro)(const char*) = nullptr;
+// Stile dei menu (impostazione "Menu", impostazioni.h): 0 quello di sempre (acrilico di DWM), 1 goccia, 2 capsule,
+// 3 isola. Gli ultimi tre riprendono il vetro liquido del dock: finestra a pixel trasparenti (UpdateLayeredWindow) con
+// lo sfondo sotto il menu sfocato da FluidWin, ombra, bordo di luce, riflesso che segue il mouse, pillola blu che
+// scivola tra le voci e apertura a molla. Lo stile 0 non passa da nessuna di queste parti
+inline int stile = 0;
 // Fascia del dock a riposo su quello schermo (dal bordo dello schermo al lato interno del dock, lunga quanto il bordo;
 // vuota se li' non c'e' o resta giu'): il dock non riserva spazio (la zona di lavoro arriva fino al bordo), e un menu
 // lungo aperto dal centro di controllo finiva in parte sotto il dock, con le ultime voci non cliccabili ("Ferma il
@@ -79,6 +85,7 @@ struct Voce {
     // bitmap di Direct2D. Pixel e non HICON: arrivano gia' pronti dal thread che legge le jump list
     const uint32_t* pixel = nullptr;
     int latoPixel = 0;
+    std::wstring vista;      // il testo come si disegna (testi::latino), fatto dal menu all'apertura
 };
 enum Icona { I_NIENTE, I_TAGLIA, I_COPIA, I_INCOLLA, I_RINOMINA, I_CONDIVIDI, I_ELIMINA,
              I_APRI, I_APRI_CON, I_ADMIN, I_PREFERITI, I_START, I_BARRA, I_PERCORSO, I_PROPRIETA, I_TERMINALE, I_COPILOT,
@@ -133,7 +140,8 @@ private:
     std::vector<D2D1_RECT_F> rett;
     HWND fin = nullptr, proprietario = nullptr;
     std::function<void(HMENU)> prepara;
-    ID2D1Factory* f2d = nullptr; ID2D1HwndRenderTarget* rt = nullptr; ID2D1SolidColorBrush* pen = nullptr;
+    // rt: quello su cui si disegna; hrt e' lo stesso oggetto per lo stile 0 (serve per Resize), nullo per il vetro
+    ID2D1Factory* f2d = nullptr; ID2D1RenderTarget* rt = nullptr; ID2D1HwndRenderTarget* hrt = nullptr; ID2D1SolidColorBrush* pen = nullptr;
     IDWriteFactory* fdw = nullptr; IDWriteTextFormat *fmt = nullptr, *fmtTitolo = nullptr;
     int sopra = -1, W = 0, H = 0;
     float dpi = 1;
@@ -156,9 +164,10 @@ private:
     bool sottoDaAprire() {
         if (fine || aperto >= 0 || sopra < 0 || sopra >= (int)voci.size() || !voci[sopra].sotto || !tSopra) return false;
         if (GetTickCount64() - tSopra < ATTESA_SOTTO_MS) return false;
-        POINT c; GetCursorPos(&c); ScreenToClient(fin, &c);
-        RECT cr; GetClientRect(fin, &cr);
-        if (!PtInRect(&cr, c) || voceIn(c.x, c.y) != sopra) { tSopra = 0; return false; }   // (arrivata con la tastiera: niente)
+        POINT s; GetCursorPos(&s);
+        const RECT cr = corpoSchermo();
+        const POINT c = aCorpo(s);
+        if (!PtInRect(&cr, s) || voceIn(c.x, c.y) != sopra) { tSopra = 0; return false; }   // (arrivata con la tastiera: niente)
         tSopra = 0; apriSotto(sopra); return true;
     }
     bool inSotto = false;
@@ -178,11 +187,37 @@ private:
     // diagnostica (registro): movimenti del mouse ricevuti e loro ritardo, ridisegni e loro durata
     int nMosse = 0, nDisegni = 0; DWORD ritardoTot = 0, ritardoMax = 0; double tDisegni = 0;
 
+    // ---- vetro liquido (stili 1..3) ----
+    int st = 0;   // stile di questo menu (i sottomenu prendono quello del padre)
+    // Pezzi di vetro, in coordinate del contenuto (prima dello scorrimento): uno per la goccia, uno per gruppo di voci
+    // per le capsule, la barra dei pulsanti piu' il corpo per l'isola. Ognuno si apre col suo ritardo
+    struct Pezzo { float top = 0, bottom = 0, left = 0, right = 0, raggio = 0; double ritardo = 0; bool barra = false; };
+    std::vector<Pezzo> pezzi;
+    std::vector<int> pezzoDi, ordineV;          // pezzo di ogni voce; posto nella cascata dell'apertura
+    std::vector<float> etichetta, largPuls;     // isola: larghezza del testo dei pulsanti e loro larghezza animata
+    int vx = 0, vy = 0, vw = 0, vh = 0;         // finestra sullo schermo: piu' grande del corpo (ombra, molla)
+    int cy = 0;                                 // y del corpo sullo schermo (cambia allungando il menu); la x e' x0
+    liquido::Tela tela;                         // DIB e render target della finestra a pixel trasparenti (rt e' tela.rt)
+    liquido::Vetro lv;                          // pennelli del vetro e sfondo sfocato
+    ID2D1Layer* strato = nullptr;
+    double tAperto = 0, tChiudi = 0, tUltimo = 0;
+    POINT origine{};                            // punto da cui il menu si apre (coordinate del corpo)
+    float pTop = 0, pBot = 0, vTop = 0, vBot = 0, pAlfa = 0; int pPezzo = -1; bool pVista = false;
+    bool mPill = false, mBarra = false, ridisegna = false;
+    POINT mouse{-100000, -100000};              // ultimo punto del mouse (coordinate del corpo), per il riflesso
+
     Menu(const std::vector<Voce>& v, HWND p, std::function<void(HMENU)> pr) : voci(v), proprietario(p), prepara(pr) {}
     ~Menu() {
         for (ID2D1Bitmap* b : immagini) if (b) b->Release();
+        liberaVetro();
         for (IUnknown* o : std::initializer_list<IUnknown*>{pen, rt, fmt, fmtTitolo}) if (o) o->Release();
+        tela.libera();   // (rt del vetro e' tela.rt con un riferimento in piu': rilasciato qui sopra)
         if (fin) DestroyWindow(fin);
+    }
+    // risorse di Direct2D del vetro (non rt, pen, ne' la tela: le libera il distruttore, o creaVetro se non riesce)
+    void liberaVetro() {
+        lv.libera();
+        if (strato) { strato->Release(); strato = nullptr; }
     }
 
     // Icone a colori (Voce::pixel) come bitmap di Direct2D, fatte la prima volta che servono con il render target di
@@ -259,6 +294,7 @@ private:
             f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         }
+        for (auto& v : voci) v.vista = testi::latino(v.testo);   // (in arabo le voci latine restano da sinistra a destra)
         // misure: larghezza della voce piu' lunga
         float largo = 180 * dpi;   // (le altezze le fanno i rettangoli, sotto)
         int pulsanti = 0;
@@ -266,7 +302,7 @@ private:
             if (v.pulsante) { pulsanti++; continue; }
             if (v.separatore) continue;
             IDWriteTextLayout* l = nullptr;
-            if (SUCCEEDED(fdw->CreateTextLayout(v.testo.c_str(), (UINT32)v.testo.size(), v.titolo ? fmtTitolo : fmt, 2000, 100, &l))) {
+            if (SUCCEEDED(fdw->CreateTextLayout(v.vista.c_str(), (UINT32)v.vista.size(), v.titolo ? fmtTitolo : fmt, 2000, 100, &l))) {
                 DWRITE_TEXT_METRICS tm{}; l->GetMetrics(&tm); l->Release();
                 largo = std::max(largo, tm.widthIncludingTrailingWhitespace + 64 * dpi);
             }
@@ -276,6 +312,12 @@ private:
         conSimboli = std::any_of(voci.begin(), voci.end(), [](const Voce& v) { return v.simbolo != 0 || v.pixel; });
         if (conSimboli) largo += 14 * dpi;
         W = (int)std::ceil(std::min(largo, 420 * dpi));
+        // vetro liquido: misure, finestra e risorse sue. Se qualcosa non si crea, il menu si apre nello stile 0
+        if (st) {
+            if (creaVetro(pt, versoAlto, pulsanti)) return;
+            st = 0; W = (int)std::ceil(std::min(largo, 420 * dpi));
+            if (registro) registro("menu: vetro non disponibile, stile di sempre");
+        }
         // rettangoli: pulsanti in riga in cima, poi le voci, poi la freccia, poi le voci extra
         {
             float yy = 6 * dpi, xp = (W - (pulsanti * (LATO_PULSANTE + 4) - 4) * dpi) / 2;   // riga dei pulsanti centrata
@@ -314,11 +356,12 @@ private:
         if (!f2d || !fdw) return;
         f2d->CreateHwndRenderTarget(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
                                         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
-                                    D2D1::HwndRenderTargetProperties(fin, D2D1::SizeU(W, H)), &rt);
+                                    D2D1::HwndRenderTargetProperties(fin, D2D1::SizeU(W, H)), &hrt);
+        rt = hrt;
         if (rt) rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &pen);
         if (!rt || !pen) {
             if (rt) rt->Release();
-            rt = nullptr;
+            rt = nullptr; hrt = nullptr;
             DestroyWindow(fin); fin = nullptr;   // (non ancora mostrata)
             return;
         }
@@ -333,15 +376,32 @@ private:
         MONITORINFO mi{}; mi.cbSize = sizeof(mi); GetMonitorInfoW(MonitorFromWindow(fin, MONITOR_DEFAULTTONEAREST), &mi);
         const RECT al = areaLibera(MonitorFromWindow(fin, MONITOR_DEFAULTTONEAREST), mi.rcWork);
         const int y = std::max((int)al.top, std::min(y0, (int)al.bottom - h));
+        if (st) {   // vetro: la finestra copre gia' tutto il posto del menu allungato (creaVetro), si sposta il corpo
+            cy = y; H = h;
+            scorri = std::min(scorri, maxScorri());
+            disegna();
+            return;
+        }
         if (alfa < 255) posa(1);   // (se l'apertura non era finita, la si chiude qui)
         SetWindowPos(fin, HWND_TOPMOST, x0, y, W, h, SWP_NOACTIVATE);
         H = h;
         scorri = std::min(scorri, maxScorri());
-        if (rt) rt->Resize(D2D1::SizeU(W, H));
+        if (hrt) hrt->Resize(D2D1::SizeU(W, H));
         disegna();
     }
 
-    float sinistraFin() const { RECT r; GetWindowRect(fin, &r); return (float)r.left; }
+    // Corpo del menu (dove stanno le voci) sullo schermo e punti dello schermo in coordinate del corpo. Nello stile 0
+    // il corpo e' la finestra (niente bordi: WM_NCCALCSIZE), quindi sono le stesse chiamate di prima; nel vetro la
+    // finestra e' piu' grande (ombra, molla) e il corpo sta in (x0, cy)
+    RECT corpoSchermo() const {
+        if (st) return RECT{x0, cy, x0 + W, cy + H};
+        RECT r{}; GetWindowRect(fin, &r); return r;
+    }
+    POINT aCorpo(POINT s) const {
+        if (st) return POINT{s.x - x0, s.y - cy};
+        ScreenToClient(fin, &s); return s;
+    }
+    float sinistraFin() const { return (float)corpoSchermo().left; }
 
     bool selezionabile(int i) const { return i >= 0 && i < (int)voci.size() && !voci[i].separatore && !voci[i].titolo && !voci[i].disattivata && (!voci[i].extra || espanso); }
 
@@ -368,9 +428,10 @@ private:
         if (std::fabs(n - scorri) < 0.01f) return;
         scorri = n;
         if (dalMouse) {
-            POINT c; GetCursorPos(&c); ScreenToClient(fin, &c);
-            RECT cr; GetClientRect(fin, &cr);
-            sopra = PtInRect(&cr, c) ? voceIn(c.x, c.y) : sopra;
+            POINT s; GetCursorPos(&s);
+            const RECT cr = corpoSchermo();
+            const POINT c = aCorpo(s);
+            sopra = PtInRect(&cr, s) ? voceIn(c.x, c.y) : sopra;
         }
         disegna();
     }
@@ -385,7 +446,8 @@ private:
     // in primo piano). true se sta scorrendo
     bool scorriDaiBordi() {
         if (maxScorri() <= 0) { tScorri = 0; return false; }
-        POINT c; GetCursorPos(&c); ScreenToClient(fin, &c);
+        POINT s; GetCursorPos(&s);
+        const POINT c = aCorpo(s);
         float verso = 0;
         if (c.x >= 0 && c.x < W) {
             if (fasciaSu() && c.y >= 0 && c.y < FASCIA * dpi) verso = -1;
@@ -399,6 +461,7 @@ private:
     }
 
     void disegna() {
+        if (st) { disegnaVetro(); return; }
         if (!rt) return;
         LARGE_INTEGER q0, qf; QueryPerformanceCounter(&q0); QueryPerformanceFrequency(&qf);
         struct Misura { Menu* m; LARGE_INTEGER a, f; ~Misura() { LARGE_INTEGER b; QueryPerformanceCounter(&b); m->nDisegni++; m->tDisegni += (double)(b.QuadPart - a.QuadPart) * 1000 / f.QuadPart; } } misura{this, q0, qf};
@@ -462,7 +525,7 @@ private:
                     rt->DrawBitmap(b, {cx - m, cy - m, cx + m, cy + m}, v.disattivata ? 0.4f : 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
                 }
             }
-            rt->DrawText(v.testo.c_str(), (UINT32)v.testo.size(), v.titolo ? fmtTitolo : fmt, v.titolo ? D2D1_RECT_F{r.left + 10 * dpi, r.top, r.right, r.bottom} : rtxt,
+            rt->DrawText(v.vista.c_str(), (UINT32)v.vista.size(), v.titolo ? fmtTitolo : fmt, v.titolo ? D2D1_RECT_F{r.left + 10 * dpi, r.top, r.right, r.bottom} : rtxt,
                          pen, D2D1_DRAW_TEXT_OPTIONS_CLIP);
             if (v.spuntata) {   // segno di spunta a sinistra
                 const float cx = r.left + 12 * dpi, cy = (r.top + r.bottom) / 2;
@@ -490,6 +553,389 @@ private:
         // le risorse si rifanno. Prima restava aperto e cliccabile, vuoto o fermo all'ultimo disegno (S16)
         if (rt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) { fine = true; scelta = 0; for (Menu* p = padre; p; p = p->padre) p->fine = true; }
         ValidateRect(fin, nullptr);
+    }
+
+    // ================= vetro liquido (stili 1..3) =================
+    static double ora() { return liquido::tempo(); }   // (orologio delle animazioni, piu' rapido: liquido.h)
+    static double molla(double t) { return liquido::molla(t); }
+
+
+    // Misure del vetro: rett delle voci, pezzi, hCompatto e hPieno. unico: un solo pezzo con i pulsanti dentro (le
+    // capsule e l'isola quando il menu e' piu' alto dello schermo e deve scorrere)
+    void disponi(int pulsanti, bool unico) {
+        const float d = dpi, pad = 5 * d;
+        const bool capsule = st == 2 && !unico, barra = st == 3 && !unico && pulsanti > 0;
+        rett.assign(voci.size(), D2D1_RECT_F{});
+        pezzoDi.assign(voci.size(), 0); ordineV.assign(voci.size(), 0);
+        largPuls.assign(voci.size(), 34 * d);
+        pezzi.clear();
+        float yy = 0;
+        int nelPezzo = 0, ordine = 0;
+        auto apri = [&]() {
+            Pezzo p; p.top = yy; p.right = (float)W; p.raggio = (capsule ? 16 : 18) * d;
+            p.ritardo = capsule ? 0.05 * (double)pezzi.size() : 0;   // le capsule arrivano una dopo l'altra
+            pezzi.push_back(p); yy += pad; nelPezzo = 0;
+        };
+        auto chiudiPezzo = [&]() { yy += pad; pezzi.back().bottom = yy; };
+        if (barra) {   // isola: i pulsanti in una barra di vetro sopra il menu, staccata di 10 punti
+            Pezzo b; b.bottom = 44 * d; b.raggio = 22 * d; b.ritardo = 0.09; b.barra = true;
+            pezzi.push_back(b);
+            yy = b.bottom + 10 * d;
+        }
+        apri();
+        if (pulsanti && !barra) {   // pulsanti tondi di vetro in cima
+            const float l = 38 * d, g = 6 * d;
+            float xp = (W - (pulsanti * l + (pulsanti - 1) * g)) / 2;
+            for (size_t i = 0; i < voci.size(); i++)
+                if (voci[i].pulsante) { rett[i] = {xp, yy, xp + l, yy + l}; pezzoDi[i] = (int)pezzi.size() - 1; xp += l + g; }
+            yy += l + 4 * d; nelPezzo = 1;
+        }
+        auto metti = [&](size_t i) {
+            const Voce& v = voci[i];
+            if (v.separatore && capsule) {   // capsule: al posto della riga comincia un altro pezzo di vetro
+                if (nelPezzo > 0) { chiudiPezzo(); yy += 8 * d; apri(); }
+                rett[i] = {pad, yy, W - pad, yy}; pezzoDi[i] = (int)pezzi.size() - 1;
+                return;
+            }
+            const float a = (v.separatore ? 11 : v.titolo ? 26 : 34) * d;
+            rett[i] = {pad, yy, W - pad, yy + a}; pezzoDi[i] = (int)pezzi.size() - 1; ordineV[i] = ordine++;
+            yy += a; nelPezzo++;
+        };
+        for (size_t i = 0; i < voci.size(); i++) if (!voci[i].pulsante && !voci[i].extra) metti(i);
+        if (conFreccia) { rettFreccia = {pad, yy, W - pad, yy + ALTA_FRECCIA * d}; yy += ALTA_FRECCIA * d; nelPezzo++; }
+        hCompatto = yy + pad;
+        for (size_t i = 0; i < voci.size(); i++) if (voci[i].extra) metti(i);
+        chiudiPezzo();
+        hPieno = yy;
+        sistemaBarra();
+    }
+
+    // isola: pulsanti centrati nella barra con la loro larghezza di adesso (quello sotto il mouse mostra il nome)
+    void sistemaBarra() {
+        if (pezzi.empty() || !pezzi[0].barra) return;
+        const float d = dpi;
+        float tot = -4 * d;
+        for (size_t i = 0; i < voci.size(); i++) if (voci[i].pulsante) tot += largPuls[i] + 4 * d;
+        float x = (W - tot) / 2;
+        pezzi[0].left = x - 5 * d; pezzi[0].right = x + tot + 5 * d;
+        for (size_t i = 0; i < voci.size(); i++)
+            if (voci[i].pulsante) { rett[i] = {x, 5 * d, x + largPuls[i], 39 * d}; x += largPuls[i] + 4 * d; }
+    }
+    // (il pulsante si allarga attorno al suo centro: il mouse resta sopra di lui, niente avanti e indietro)
+    bool aggiornaBarra(float dt) {
+        bool moto = false;
+        const float d = dpi, k = 1 - std::exp(-dt * 16);
+        for (size_t i = 0; i < voci.size(); i++) {
+            if (!voci[i].pulsante) continue;
+            const float meta = ((int)i == sopra && etichetta[i] > 0) ? (46 * d + etichetta[i]) : 34 * d;
+            largPuls[i] += (meta - largPuls[i]) * k;
+            if (std::fabs(meta - largPuls[i]) < 0.3f) largPuls[i] = meta; else moto = true;
+        }
+        sistemaBarra();
+        return moto;
+    }
+
+    // voce su cui sta la pillola blu (i pulsanti hanno la loro)
+    int pillolaSu() const {
+        if (sopra >= 0 && sopra < (int)voci.size() && !voci[sopra].pulsante) return sopra;
+        if (sopra < 0 && aperto >= 0 && aperto < (int)voci.size()) return aperto;
+        return -1;
+    }
+    // Pillola: i due bordi seguono la voce con due molle, piu' rapida quella del bordo che va avanti, cosi' scorrendo
+    // si allunga un poco e poi si ricompone. Tra due capsule salta (non attraversa il vuoto). true se si muove
+    bool aggiornaPillola(float dt) {
+        const int g = pillolaSu();
+        if (g < 0) {
+            pAlfa = std::max(0.0f, pAlfa - dt * 9);
+            if (pAlfa <= 0) pVista = false;
+            return pAlfa > 0;
+        }
+        const float tt = rett[g].top, tb = rett[g].bottom;
+        if (!pVista || pezzoDi[g] != pPezzo) {
+            if (pVista) pAlfa = std::min(pAlfa, 0.35f);
+            pTop = tt; pBot = tb; vTop = vBot = 0; pPezzo = pezzoDi[g]; pVista = true;
+        }
+        pAlfa = std::min(1.0f, pAlfa + dt * 12);
+        const bool giu = tt + tb > pTop + pBot;
+        const float wT = giu ? 18.0f : 28.0f, wB = giu ? 28.0f : 18.0f;
+        const int passi = std::max(1, (int)std::ceil(dt / 0.004f));   // (passi di 4 ms al massimo: molle stabili)
+        for (int n = 0; n < passi; n++) {
+            const float h = dt / (float)passi;
+            vTop += (wT * wT * (tt - pTop) - 2 * 0.75f * wT * vTop) * h; pTop += vTop * h;
+            vBot += (wB * wB * (tb - pBot) - 2 * 0.75f * wB * vBot) * h; pBot += vBot * h;
+        }
+        const bool ferma = std::fabs(tt - pTop) < 0.3f && std::fabs(tb - pBot) < 0.3f && std::fabs(vTop) < 4 && std::fabs(vBot) < 4;
+        if (ferma) { pTop = tt; pBot = tb; vTop = vBot = 0; }
+        return !ferma || pAlfa < 1;
+    }
+
+    bool inMoto() const {
+        if (tChiudi > 0) return true;
+        double ultimo = 0;
+        for (const Pezzo& p : pezzi) ultimo = std::max(ultimo, p.ritardo);
+        return ora() - tAperto < ultimo + 0.8 || mPill || mBarra;
+    }
+
+    bool creaVetro(POINT pt, bool versoAlto, int pulsanti) {
+        const float d = dpi;
+        etichetta.assign(voci.size(), 0.0f);
+        float maxEt = 0;
+        if (st == 3) for (size_t i = 0; i < voci.size(); i++) {
+            if (!voci[i].pulsante || voci[i].testo.empty()) continue;
+            IDWriteTextLayout* l = nullptr;
+            if (SUCCEEDED(fdw->CreateTextLayout(voci[i].vista.c_str(), (UINT32)voci[i].vista.size(), fmt, 2000, 100, &l))) {
+                DWRITE_TEXT_METRICS tm{}; l->GetMetrics(&tm); l->Release();
+                etichetta[i] = std::min(tm.widthIncludingTrailingWhitespace, 160 * d);
+                maxEt = std::max(maxEt, etichetta[i]);
+            }
+        }
+        if (pulsanti) W = std::max(W, (int)std::ceil((pulsanti * 44 + 10) * d));                 // pulsanti tondi
+        if (st == 3 && pulsanti) W = std::max(W, (int)std::ceil((pulsanti * 38 + 18) * d + maxEt));   // barra col nome aperto
+        const HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{}; mi.cbSize = sizeof(mi); GetMonitorInfoW(mon, &mi);
+        const RECT al = areaLibera(mon, mi.rcWork);
+        hMax = (int)(al.bottom - al.top);
+        disponi(pulsanti, false);
+        if ((st == 2 || st == 3) && hPieno > hMax) disponi(pulsanti, true);
+        // posto sullo schermo: come nello stile 0
+        H = std::min((int)std::ceil(hCompatto), hMax);
+        int x = pt.x, y = versoAlto ? pt.y - H : pt.y;
+        if (x < al.left) x = al.left;
+        if (x + W > al.right) x = std::max((int)al.left, (padre ? (int)padre->sinistraFin() - W : (int)al.right - W));
+        if (y + H > al.bottom) y = al.bottom - H;
+        if (y < al.top) y = al.top;
+        x0 = x; y0 = y; cy = y;
+        // la finestra copre anche il menu allungato (freccia in fondo), l'ombra e la molla dell'apertura
+        int yF = y0, hF = H;
+        if (conFreccia) { hF = std::min((int)std::ceil(hPieno), hMax); yF = std::max((int)al.top, std::min(y0, (int)al.bottom - hF)); }
+        const int alto = std::min(y0, yF), basso = std::max(y0 + H, yF + hF);
+        const int mx = (int)std::ceil(34 * d + 0.08f * W), my = (int)std::ceil(44 * d + 0.08f * (basso - alto));
+        vx = x0 - mx; vy = alto - my; vw = W + 2 * mx; vh = basso - alto + 2 * my;
+        origine = {std::clamp((LONG)(pt.x - x0), 0L, (LONG)W), std::clamp((LONG)(pt.y - y0), 0L, (LONG)H)};
+        liquido::Sfondo sf;
+        if (!liquido::cattura({x0, alto, x0 + W, basso}, sf) && registro) registro("menu: sfondo del vetro non copiato, velo pieno");
+
+        auto falla = [&]() {
+            liberaVetro();
+            if (pen) { pen->Release(); pen = nullptr; }
+            if (rt) { rt->Release(); rt = nullptr; }
+            tela.libera();
+            if (fin) { DestroyWindow(fin); fin = nullptr; }
+            return false;
+        };
+        fin = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, L"FluidWin.Menu", L"", WS_POPUP,
+                              vx, vy, vw, vh, proprietario, nullptr, GetModuleHandleW(nullptr), this);
+        if (!fin) return falla();
+        BOOL niente = TRUE; DwmSetWindowAttribute(fin, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
+        int angoli = 1 /* DWMWCP_DONOTROUND: la forma la fanno i pixel */; DwmSetWindowAttribute(fin, DWMWA_WINDOW_CORNER_PREFERENCE, &angoli, sizeof(angoli));
+        f2d = fabbrica2d();
+        if (!tela.misura(f2d, vw, vh)) return falla();
+        rt = tela.rt; rt->AddRef();   // (rt lo rilascia il distruttore come nello stile 0, tela il suo)
+        rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &pen);
+        rt->CreateLayer(nullptr, &strato);
+        if (!pen || !strato || !lv.crea(rt, pen, scuro, d)) return falla();
+        lv.finestra = {vx, vy};
+        lv.mettiSfondo(rt, &sf);
+        alfa = 255;                  // (l'apertura dello stile 0, che guarda alfa, qui non serve)
+        tAperto = tUltimo = ora();
+        return true;
+    }
+
+    void riempiPillola(const D2D1_ROUNDED_RECT& f, float a) { lv.pillola(rt, f, a); }
+
+    // una voce sul vetro (k: quanto e' arrivata nella cascata dell'apertura)
+    void voceVetro(int i, const D2D1_RECT_F& r, float k, D2D1_COLOR_F ink, bool barra) {
+        const Voce& v = voci[i];
+        const float d = dpi;
+        ink.a *= k;
+        const bool evid = i == sopra || (i == aperto && (sopra < 0 || sopra == aperto));
+        const D2D1_COLOR_F bianco = D2D1::ColorF(1, 1, 1, k);
+        if (v.pulsante) {
+            const float cyv = (r.top + r.bottom) / 2;
+            D2D1_COLOR_F c = evid ? bianco : ink;
+            if (v.disattivata) c.a *= 0.4f;
+            if (barra) {   // isola: pillola blu col nome accanto all'icona
+                const float rr = (r.bottom - r.top) / 2;
+                if (evid) riempiPillola({r, rr, rr}, k);
+                pen->SetColor(c);
+                icona(v.pulsante, r.left + 17 * d, cyv);
+                if (r.right - r.left > 42 * d && !v.testo.empty())
+                    rt->DrawText(v.vista.c_str(), (UINT32)v.vista.size(), fmt, {r.left + 32 * d, r.top, r.right - 8 * d, r.bottom}, pen, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            } else {       // goccia: pulsante tondo di vetro
+                const float cx = (r.left + r.right) / 2, rr = (r.right - r.left) / 2;
+                const D2D1_ELLIPSE e = {{cx, cyv}, rr, rr};
+                if (evid) riempiPillola({r, rr, rr}, k);
+                else {
+                    pen->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.08f * k) : D2D1::ColorF(1, 1, 1, 0.38f * k));
+                    rt->FillEllipse(e, pen);
+                    pen->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.16f * k) : D2D1::ColorF(1, 1, 1, 0.7f * k));
+                    rt->DrawEllipse(e, pen, 1.0f);
+                }
+                pen->SetColor(c);
+                icona(v.pulsante, cx, cyv);
+            }
+            return;
+        }
+        if (v.separatore) {
+            if (r.bottom - r.top < 1) return;   // (capsule: il separatore e' lo spazio tra due pezzi, niente riga)
+            pen->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.12f * k) : D2D1::ColorF(0, 0, 0, 0.10f * k));
+            const float c = (r.top + r.bottom) / 2;
+            rt->DrawLine({r.left + 10 * d, c}, {r.right - 10 * d, c}, pen, 1.0f);
+            return;
+        }
+        if (evid && st == 2) {   // capsule: la voce sotto il mouse si gonfia appena
+            D2D1::Matrix3x2F t; rt->GetTransform(&t);
+            rt->SetTransform(D2D1::Matrix3x2F::Scale(1.035f, 1.035f, {(r.left + r.right) / 2, (r.top + r.bottom) / 2}) * t);
+        }
+        D2D1_COLOR_F c = evid ? bianco : ink;
+        if (v.disattivata && !v.titolo) c.a *= 0.4f;
+        if (v.titolo) c.a *= 0.55f;
+        pen->SetColor(c);
+        const D2D1_RECT_F rtxt = {r.left + (conSimboli ? 36 : 24) * d, r.top, r.right - 24 * d, r.bottom};
+        if (v.simbolo && !v.titolo) {
+            D2D1_COLOR_F ci = c; if (!evid) ci.a *= 0.8f;
+            pen->SetColor(ci);
+            icona(v.simbolo, r.left + 18 * d, (r.top + r.bottom) / 2, 0.82f);
+            pen->SetColor(c);
+        } else if (v.pixel && !v.titolo) {
+            if (ID2D1Bitmap* b = immagine((size_t)i)) {
+                const float cx = r.left + 18 * d, cyv = (r.top + r.bottom) / 2, m = 8 * d;
+                rt->DrawBitmap(b, {cx - m, cyv - m, cx + m, cyv + m}, (v.disattivata ? 0.4f : 1.0f) * k, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            }
+        }
+        rt->DrawText(v.vista.c_str(), (UINT32)v.vista.size(), v.titolo ? fmtTitolo : fmt,
+                     v.titolo ? D2D1_RECT_F{r.left + 10 * d, r.top, r.right, r.bottom} : rtxt, pen, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        if (v.spuntata) {
+            const float cx = r.left + 12 * d, cyv = (r.top + r.bottom) / 2;
+            rt->DrawLine({cx - 4 * d, cyv}, {cx - 1 * d, cyv + 3 * d}, pen, 1.6f * d);
+            rt->DrawLine({cx - 1 * d, cyv + 3 * d}, {cx + 4 * d, cyv - 3 * d}, pen, 1.6f * d);
+        }
+        if (v.sotto) {
+            const float cx = r.right - 12 * d, cyv = (r.top + r.bottom) / 2;
+            rt->DrawLine({cx - 2 * d, cyv - 4 * d}, {cx + 2 * d, cyv}, pen, 1.5f * d);
+            rt->DrawLine({cx + 2 * d, cyv}, {cx - 2 * d, cyv + 4 * d}, pen, 1.5f * d);
+        }
+    }
+
+    // un pezzo di vetro con le sue voci. aFinestra: dal corpo alla finestra (con il rimpicciolirsi della chiusura)
+    void disegnaPezzo(size_t k, double t, const D2D1::Matrix3x2F& aFinestra) {
+        const Pezzo& p = pezzi[k];
+        const float d = dpi;
+        // parte visibile: le voci scorse via e il menu non ancora allungato non si vedono
+        const float top = std::max(p.top - scorri, 0.0f), bot = std::min(p.bottom - scorri, (float)H);
+        const double tp = t - p.ritardo;
+        if (bot - top < 1 || p.right - p.left < 1 || tp <= 0) return;
+        const float s = (float)molla(tp), a = (float)std::min(1.0, tp / 0.2);
+        const D2D1_RECT_F r = {p.left, top, p.right, bot};
+        const float rg = std::min(p.raggio, std::min(r.right - r.left, r.bottom - r.top) / 2);
+        const D2D1_ROUNDED_RECT forma = {r, rg, rg};
+        // apertura: dal punto del clic, a molla; la barra dell'isola esce da dietro il menu
+        D2D1::Matrix3x2F A;
+        if (p.barra) A = D2D1::Matrix3x2F::Scale(0.85f + 0.15f * s, 0.5f + 0.5f * s, {(r.left + r.right) / 2, r.bottom})
+                         * D2D1::Matrix3x2F::Translation(0, (1 - s) * (r.bottom - r.top + 10 * d));
+        else A = D2D1::Matrix3x2F::Scale(0.5f + 0.5f * s, 0.3f + 0.7f * s,
+                                         {std::clamp((float)origine.x, r.left, r.right), std::clamp((float)origine.y, top, bot)});
+        const D2D1::Matrix3x2F M = A * aFinestra;
+        if (a < 1) rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), a), strato);
+        rt->SetTransform(M);
+        // ombra, sfondo sfocato, velo, riflesso (solo con il mouse sul menu o appena fuori) e bordo di luce (liquido.h)
+        const bool luce = mouse.x > -40 * d && mouse.x < W + 40 * d && mouse.y > -40 * d && mouse.y < H + 40 * d;
+        lv.pezzo(rt, M, forma, luce, {(float)mouse.x, (float)mouse.y});
+        rt->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_ALIASED);
+        if (pVista && pPezzo == (int)k && pAlfa > 0.01f && pBot - pTop > 2) {
+            const D2D1_RECT_F rp = {5 * d, pTop - scorri, W - 5 * d, pBot - scorri};
+            const float rr = std::min(11 * d, (rp.bottom - rp.top) / 2);
+            riempiPillola({rp, rr, rr}, pAlfa);
+        }
+        const D2D1_COLOR_F ink = scuro ? D2D1::ColorF(1, 1, 1, 0.92f) : D2D1::ColorF(0.08f, 0.08f, 0.1f, 0.9f);
+        for (int i = 0; i < (int)voci.size(); i++) {
+            if (pezzoDi[i] != (int)k || (voci[i].extra && !espanso)) continue;
+            const D2D1_RECT_F ri = {rett[i].left, rett[i].top - scorri, rett[i].right, rett[i].bottom - scorri};
+            if (ri.bottom < top || ri.top > bot) continue;
+            float ki = 1;
+            if (!(voci[i].pulsante && p.barra)) {   // cascata: le voci arrivano una dopo l'altra, scendendo di poco
+                const double ti = tp - 0.07 - std::min(ordineV[i], 14) * 0.014;
+                ki = ti <= 0 ? 0.0f : (float)(1 - std::pow(1 - std::min(1.0, ti / 0.24), 3));
+            }
+            if (ki <= 0) continue;
+            rt->SetTransform(D2D1::Matrix3x2F::Translation(0, -5 * d * (1 - ki)) * M);
+            voceVetro(i, ri, ki, ink, p.barra);
+        }
+        rt->SetTransform(M);
+        if (conFreccia && rettFreccia.top >= p.top && rettFreccia.top < p.bottom) {   // freccia delle altre voci
+            const D2D1_RECT_F fr = {rettFreccia.left, rettFreccia.top - scorri, rettFreccia.right, rettFreccia.bottom - scorri};
+            const float cx = (fr.left + fr.right) / 2, cyv = (fr.top + fr.bottom) / 2;
+            pen->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.10f) : D2D1::ColorF(0, 0, 0, 0.08f));
+            rt->DrawLine({fr.left + 8 * d, fr.top + 1}, {fr.right - 8 * d, fr.top + 1}, pen, 1.0f);
+            rt->SetTransform(D2D1::Matrix3x2F::Rotation((float)(180 * (1 - std::pow(1 - kEsp, 3))), {cx, cyv}) * M);
+            pen->SetColor({ink.r, ink.g, ink.b, ink.a * 0.7f});
+            rt->DrawLine({cx - 5 * d, cyv - 2 * d}, {cx, cyv + 3 * d}, pen, 1.6f * d);
+            rt->DrawLine({cx, cyv + 3 * d}, {cx + 5 * d, cyv - 2 * d}, pen, 1.6f * d);
+            rt->SetTransform(M);
+        }
+        if (pezzi.size() == 1) for (int lato = 0; lato < 2; lato++) {   // fasce di scorrimento (un pezzo solo, vedi disponi)
+            if (lato == 0 ? !fasciaSu() : !fasciaGiu()) continue;
+            const float fa = FASCIA * d, y = lato == 0 ? 0 : H - fa, cx = W / 2.0f, cyv = y + fa / 2;
+            rt->PushAxisAlignedClip({r.left, y, r.right, y + fa}, D2D1_ANTIALIAS_MODE_ALIASED);
+            pen->SetColor(scuro ? D2D1::ColorF(0.13f, 0.13f, 0.15f, 0.96f) : D2D1::ColorF(0.97f, 0.97f, 0.98f, 0.96f));
+            rt->FillRoundedRectangle(forma, pen);
+            rt->PopAxisAlignedClip();
+            pen->SetColor({ink.r, ink.g, ink.b, ink.a * 0.6f});
+            const float sv = lato == 0 ? -1.0f : 1.0f;
+            rt->DrawLine({cx - 5 * d, cyv - 2 * sv * d}, {cx, cyv + 3 * sv * d}, pen, 1.6f * d);
+            rt->DrawLine({cx, cyv + 3 * sv * d}, {cx + 5 * d, cyv - 2 * sv * d}, pen, 1.6f * d);
+        }
+        rt->PopAxisAlignedClip();
+        if (a < 1) rt->PopLayer();
+    }
+
+    void disegnaVetro() {
+        if (!rt || !tela.dc || !fin) return;
+        LARGE_INTEGER q0, qf; QueryPerformanceCounter(&q0); QueryPerformanceFrequency(&qf);
+        struct Misura { Menu* m; LARGE_INTEGER a, f; ~Misura() { LARGE_INTEGER b; QueryPerformanceCounter(&b); m->nDisegni++; m->tDisegni += (double)(b.QuadPart - a.QuadPart) * 1000 / f.QuadPart; } } misura{this, q0, qf};
+        const double adesso = ora();
+        const float dt = (float)std::clamp(adesso - tUltimo, 0.0, 0.05);
+        tUltimo = adesso; ridisegna = false;
+        mPill = aggiornaPillola(dt);
+        mBarra = !pezzi.empty() && pezzi[0].barra && aggiornaBarra(dt);
+        const double kc = tChiudi > 0 ? std::min(1.0, (adesso - tChiudi) / 0.17) : 0.0;   // chiusura
+        const float ec = (float)(1 - std::pow(1 - kc, 3)), ox = (float)(x0 - vx), oy = (float)(cy - vy);
+        const D2D1::Matrix3x2F aFinestra = D2D1::Matrix3x2F::Translation(ox, oy)
+                                           * D2D1::Matrix3x2F::Scale(1 - 0.07f * ec, 1 - 0.07f * ec, {ox + W / 2.0f, oy + H / 2.0f});
+        rt->BeginDraw();
+        rt->SetTransform(D2D1::Matrix3x2F::Identity());
+        rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+        // il corpo prende il mouse anche fra i pezzi (alfa 1/255, invisibile): con alfa 0 il clic accanto alla barra
+        // dell'isola o fra due capsule passava alla finestra sotto, e il menu (che lo conta come suo) restava aperto
+        rt->SetTransform(aFinestra);
+        pen->SetColor(D2D1::ColorF(0, 0, 0, 1.0f / 255));
+        rt->FillRectangle({0, 0, (float)W, (float)H}, pen);
+        for (size_t k = 0; k < pezzi.size(); k++) disegnaPezzo(k, adesso - tAperto, aFinestra);
+        rt->SetTransform(D2D1::Matrix3x2F::Identity());
+        const HRESULT hr = rt->EndDraw();
+        // superficie persa: come nello stile 0, il menu si chiude senza scelta
+        if (hr == (HRESULT)D2DERR_RECREATE_TARGET) { fine = true; scelta = 0; for (Menu* p = padre; p; p = p->padre) p->fine = true; return; }
+        if (FAILED(hr)) return;
+        tela.mostra(fin, vx, vy, (BYTE)std::lround(255 * (1 - kc)));
+    }
+
+    // chiusura: il vetro si stringe un poco e svanisce (170 ms), poi via
+    void chiudiVetro() {
+        tChiudi = ora();
+        for (;;) {
+            disegnaVetro();
+            // sottomenu: intanto la pillola del padre segue il mouse (questo ciclo non legge i messaggi; prima il padre
+            // restava fermo per tutta la chiusura, ~150 ms, tornandoci col mouse)
+            if (padre && !padre->fine && padre->st) {
+                POINT c; GetCursorPos(&c);
+                const RECT pr = padre->corpoSchermo();
+                if (PtInRect(&pr, c)) { const POINT s = padre->aCorpo(c); padre->mouse = s; padre->cambiaSopra(padre->voceIn(s.x, s.y)); }
+                for (Menu* q = padre; q; q = q->padre) if (q->st && (q->inMoto() || q->ridisegna) && ora() - q->tUltimo >= 0.007) q->disegna();
+            }
+            if (ora() - tChiudi >= 0.17) break;
+            if (animazioni()) passoAnimazioni(); else Sleep(8);
+        }
+        ShowWindow(fin, SW_HIDE);
     }
 
     // icone della riga in cima, disegnate a linee
@@ -556,10 +1002,15 @@ private:
                 break;
             case I_BARRA:         // puntina
                 cerchio(1.5f, -3, 3.5f); l(-0.8f, -0.6f, -6.5f, 6.5f); l(-2, -6, 5, 1); break;
-            case I_PERCORSO:      // catena (percorso)
-                rt->SetTransform(D2D1::Matrix3x2F::Rotation(-40, {cx, cy}));
+            case I_PERCORSO: {    // catena (percorso)
+                // ruotata dentro la trasformazione che c'e' (nei menu di vetro: finestra, molla, cascata), poi rimessa
+                // com'era. Prima si rimetteva l'identita': nei menu di vetro il testo di "Copia come percorso" finiva
+                // in alto a sinistra, sopra un'altra voce, lasciando vuota la sua riga
+                D2D1::Matrix3x2F prima; rt->GetTransform(&prima);
+                rt->SetTransform(D2D1::Matrix3x2F::Rotation(-40, {cx, cy}) * prima);
                 rr(-7, -2.5f, 0.5f, 2.5f, 2.5f); rr(-0.5f, -2.5f, 7, 2.5f, 2.5f);
-                rt->SetTransform(D2D1::Matrix3x2F::Identity()); break;
+                rt->SetTransform(prima); break;
+            }
             case I_PROPRIETA:     // "i" nel cerchio
                 cerchio(0, 0, 7); l(0, -0.5f, 0, 4); pieno(0, -3.3f, 1); break;
             case I_TERMINALE:     // >_
@@ -606,24 +1057,30 @@ private:
     // sottomenu a destra della voce: ha un suo ciclo; se restituisce un id, il menu intero si chiude
     void apriSotto(int i) {
         HMENU hs = voci[i].sotto;
+        const double tp0 = liquido::ora();
         if (prepara) prepara(hs);
         auto sv = daHmenu(hs);
+        if (registro) { char b[80]; snprintf(b, 80, "menu: sottomenu preparato in %.1f ms", (liquido::ora() - tp0) * 1000); registro(b); }
         if (sv.empty()) return;
         aperto = i; disegna();
         Menu s(sv, fin, prepara);
         s.padre = this;
-        RECT r; GetWindowRect(fin, &r);
+        const RECT r = corpoSchermo();
         inSotto = true;   // il sottomenu prende il mouse: per questo menu non e' un motivo per chiudersi
-        const UINT id = s.esegui({r.right - (LONG)(4 * dpi), r.top + (LONG)(rett[i].top - scorri) - (LONG)(6 * dpi)}, false, this);
+        // (il vetro ha la sua ombra e il suo bordo: il sottomenu gli sta accanto, staccato di poco, invece che sopra)
+        const POINT ps = st ? POINT{r.right + (LONG)(6 * dpi), r.top + (LONG)(rett[i].top - scorri) - (LONG)(5 * dpi)}
+                            : POINT{r.right - (LONG)(4 * dpi), r.top + (LONG)(rett[i].top - scorri) - (LONG)(6 * dpi)};
+        const UINT id = s.esegui(ps, false, this);
         inSotto = false;
         aperto = -1;
         if (id) { scelta = id; fine = true; return; }
         if (chiudiTutti) { fine = true; scelta = 0; return; }   // (chiusi tutti: niente altro sottomenu)
         SetCapture(fin);
         // chiuso perche' il mouse e' rimasto su un'altra voce: si evidenzia quella (e se ha un sottomenu si apre)
-        POINT c; GetCursorPos(&c); ScreenToClient(fin, &c);
-        RECT cr; GetClientRect(fin, &cr);
-        const int qui = PtInRect(&cr, c) ? voceIn(c.x, c.y) : -1;
+        POINT sc; GetCursorPos(&sc);
+        const RECT cr = corpoSchermo();
+        const POINT c = aCorpo(sc);
+        const int qui = PtInRect(&cr, sc) ? voceIn(c.x, c.y) : -1;
         if (qui >= 0 && qui != i && !fine) { sopra = qui; tSopra = GetTickCount64(); disegna(); return; }   // (il suo sottomenu: col mouse fermo)
         disegna();
     }
@@ -639,6 +1096,7 @@ private:
 
     // chiusura: dissolvenza e scivolata indietro (110 ms), poi via
     void chiudiAnimato() {
+        if (st) { chiudiVetro(); return; }
         RECT r; GetWindowRect(fin, &r); y0 = r.top; x0 = r.left;
         const ULONGLONG t = GetTickCount64();
         const double da = alfa / 255.0;
@@ -654,11 +1112,19 @@ private:
     UINT esegui(POINT pt, bool versoAlto, Menu* p) {
         padre = p;
         versoAltoM = versoAlto;
+        st = p ? p->st : std::clamp(stile, 0, 3);   // (un sottomenu non cambia stile se l'impostazione cambia adesso)
+        const double tc0 = liquido::ora();
         crea(pt, versoAlto);
         if (!fin || !rt) return 0;   // (grafica non disponibile: niente menu, come se fosse stato annullato)
         struct Conta { Conta() { aperti++; } ~Conta() { if (--aperti == 0) chiudiTutti = false; } } conta;
+        const double tc1 = liquido::ora();
         ShowWindow(fin, SW_SHOWNOACTIVATE);
         disegna();
+        if (registro) {   // quanto ferma il ciclo dei messaggi aprire un menu (un sottomenu: il padre resta fermo intanto)
+            char b[120]; snprintf(b, 120, "menu: aperto in %.1f ms (creazione %.1f, primo disegno %.1f)%s", (liquido::ora() - tc0) * 1000,
+                                  (tc1 - tc0) * 1000, (liquido::ora() - tc1) * 1000, p ? ", sottomenu" : "");
+            registro(b);
+        }
         SetCapture(fin);
         const ULONGLONG t0 = GetTickCount64();
         premutoPrima = (GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000;
@@ -673,6 +1139,18 @@ private:
             if (fine) break;
             if (sottoDaAprire()) continue;   // mouse fermo su una voce col sottomenu
             if (espanso && kEsp < 1) { passoEspansione(); if (MsgWaitForMultipleObjects(0, nullptr, FALSE, 8, QS_ALLINPUT) == WAIT_TIMEOUT) continue; }
+            // vetro: apertura a molla, pillola, riflesso. Un fotogramma ogni 8 ms circa finche' qualcosa si muove, in
+            // questo menu e nei suoi padri: mentre un sottomenu e' aperto gira solo il suo ciclo, e prima la pillola del
+            // padre avanzava solo a ogni cambio di voce (un passo e poi ferma a meta' strada, sulle voci con ">")
+            {
+                bool muove = false;
+                for (Menu* q = this; q; q = q->padre) {
+                    if (!q->st || !(q->inMoto() || q->ridisegna)) continue;
+                    muove = true;
+                    if (ora() - q->tUltimo >= 0.007) q->disegna();
+                }
+                if (muove && !animazioni() && MsgWaitForMultipleObjects(0, nullptr, FALSE, 8, QS_ALLINPUT) == WAIT_TIMEOUT) continue;
+            }
             // apertura: dissolvenza e scivolata (150 ms)
             if (alfa < 255) {
                 posa((GetTickCount64() - t0) / 150.0);
@@ -701,12 +1179,12 @@ private:
     // mouse si e' fermato: lo chiama anche il ciclo)
     void controllaPadre() {
         POINT c; GetCursorPos(&c);
-        RECT cr; GetWindowRect(fin, &cr);
+        const RECT cr = corpoSchermo();
         bool altrove = false;
         if (!PtInRect(&cr, c)) {
-            POINT s = c; ScreenToClient(padre->fin, &s);
-            RECT pr; GetClientRect(padre->fin, &pr);
-            altrove = PtInRect(&pr, s) && padre->voceIn(s.x, s.y) != padre->aperto;
+            const POINT s = padre->aCorpo(c);
+            const RECT pr = padre->corpoSchermo();
+            altrove = PtInRect(&pr, c) && padre->voceIn(s.x, s.y) != padre->aperto;
         }
         if (!altrove) { tAltrove = 0; return; }
         const ULONGLONG t = GetTickCount64();
@@ -721,9 +1199,15 @@ private:
         if (esc && !escPrima) { fine = true; scelta = 0; }
         if (premuto && !premutoPrima) {
             POINT c; GetCursorPos(&c);
-            HWND h = GetAncestor(WindowFromPoint(c), GA_ROOT);
-            bool nostro = h == fin;
-            for (Menu* p = padre; p && !nostro; p = p->padre) nostro = h == p->fin;
+            bool nostro;
+            if (st) {   // vetro: i pixel trasparenti (ombra, spazi tra le capsule) non sono della finestra per Windows
+                const RECT r = corpoSchermo(); nostro = PtInRect(&r, c) != FALSE;
+                for (Menu* p = padre; p && !nostro; p = p->padre) { const RECT q = p->corpoSchermo(); nostro = PtInRect(&q, c) != FALSE; }
+            } else {
+                HWND h = GetAncestor(WindowFromPoint(c), GA_ROOT);
+                nostro = h == fin;
+                for (Menu* p = padre; p && !nostro; p = p->padre) nostro = h == p->fin;
+            }
             if (!nostro) { fine = true; scelta = 0; for (Menu* p = padre; p; p = p->padre) p->fine = true; }
         }
         premutoPrima = premuto; escPrima = esc;
@@ -733,10 +1217,12 @@ private:
     bool gestisci(const MSG& msg) {
         switch (msg.message) {
             case WM_MOUSEMOVE: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP: {
-                POINT p{GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam)};
-                if (msg.hwnd != fin) MapWindowPoints(msg.hwnd, fin, &p, 1);
-                RECT cr; GetClientRect(fin, &cr);
-                const bool dentro = PtInRect(&cr, p);
+                // punto sullo schermo, poi nel corpo di questo menu (nello stile 0 e' il client: come MapWindowPoints)
+                POINT sc{GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam)};
+                ClientToScreen(msg.hwnd, &sc);
+                const RECT cr = corpoSchermo();
+                const bool dentro = PtInRect(&cr, sc) != FALSE;
+                const POINT p = aCorpo(sc);
                 if (msg.message == WM_MOUSEMOVE) {
                     {   // ritardo del movimento: da quando Windows l'ha generato (msg.time) a adesso
                         const DWORD r = GetTickCount() - msg.time;
@@ -744,19 +1230,24 @@ private:
                     }
                     if (padre) controllaPadre();   // mouse tornato sul menu padre, su un'altra voce: il sottomenu si chiude
                     if (fine) return true;
+                    if (st && (p.x != mouse.x || p.y != mouse.y)) { mouse = p; ridisegna = true; }   // (riflesso del vetro)
                     // sulla freccia in fondo, senza cliccare: il menu si allunga con le altre voci
                     if (dentro && conFreccia && !espanso && p.y + scorri >= rettFreccia.top - 2 && p.y + scorri < rettFreccia.bottom + 4) { espanso = true; tEsp = GetTickCount64(); }
                     // Mouse su un menu padre mentre questo sottomenu e' aperto (i suoi messaggi passano da questo ciclo): la
                     // sua zona blu segue subito il mouse; il sottomenu si chiude dopo ATTESA_ALTROVE_MS (controllaPadre).
                     // Prima il padre restava fermo sulla voce del sottomenu finche' questo non si chiudeva
+                    // (si guarda il punto, non msg.hwnd: con FluidWin in primo piano, menu del dock, la cattura porta
+                    // tutti i movimenti alla finestra del sottomenu e il padre non si riconosceva mai)
                     if (!dentro) {
-                        for (Menu* q = padre; q; q = q->padre) {
-                            if (msg.hwnd != q->fin) continue;
-                            POINT s = p; MapWindowPoints(fin, q->fin, &s, 1);
-                            RECT qr; GetClientRect(q->fin, &qr);
-                            q->cambiaSopra(PtInRect(&qr, s) ? q->voceIn(s.x, s.y) : -1);
-                            break;
+                        bool suPadre = false;
+                        for (Menu* q = padre; q && !suPadre; q = q->padre) {
+                            const RECT qr = q->corpoSchermo();
+                            if (!PtInRect(&qr, sc)) continue;
+                            const POINT s = q->aCorpo(sc);
+                            q->cambiaSopra(q->voceIn(s.x, s.y));
+                            suPadre = true;
                         }
+                        if (!suPadre) for (Menu* q = padre; q; q = q->padre) if (q->sopra != q->aperto) q->cambiaSopra(q->aperto);
                     } else for (Menu* q = padre; q; q = q->padre) if (q->sopra != q->aperto) q->cambiaSopra(q->aperto);   // tornato qui
                     cambiaSopra(dentro ? voceIn(p.x, p.y) : -1);   // (il sottomenu si apre col mouse fermo: vedi sottoDaAprire)
                     return true;
@@ -765,7 +1256,7 @@ private:
                     if (msg.message == WM_LBUTTONDOWN || msg.message == WM_RBUTTONDOWN) {
                         fine = true; scelta = 0;
                         // sul menu padre si chiude solo questo sottomenu
-                        if (padre) { POINT s = p; MapWindowPoints(fin, padre->fin, &s, 1); RECT pr; GetClientRect(padre->fin, &pr); if (!PtInRect(&pr, s)) padre->fine = true; }
+                        if (padre) { const RECT pr = padre->corpoSchermo(); if (!PtInRect(&pr, sc)) padre->fine = true; }
                     }
                     return true;
                 }
@@ -780,13 +1271,17 @@ private:
                     for (int n = sopra + 1; n < (int)voci.size(); n++) if (selezionabile(n) && !voci[n].pulsante) { ultima = false; break; }
                     if (ultima) { espanso = true; tEsp = GetTickCount64(); }
                 }
-                if (k == VK_DOWN || k == VK_UP) {
-                    int s = sopra;
-                    for (int n = 0; n < (int)voci.size(); n++) {
-                        s = (s + (k == VK_DOWN ? 1 : -1) + (int)voci.size()) % (int)voci.size();
-                        if (selezionabile(s)) break;
+                if ((k == VK_DOWN || k == VK_UP) && !voci.empty()) {
+                    // senza voce scelta (menu appena aperto) Giu' parte dalla prima e Su dall'ultima: prima Su da -1
+                    // finiva sulla penultima. E se nessuna voce e' sceglibile non si illumina niente (revisione B-07)
+                    const int nv = (int)voci.size();
+                    int s = sopra < 0 ? (k == VK_DOWN ? -1 : 0) : sopra, trovata = -1;
+                    for (int n = 0; n < nv; n++) {
+                        s = (s + (k == VK_DOWN ? 1 : -1) + nv) % nv;
+                        if (selezionabile(s)) { trovata = s; break; }
                     }
-                    sopra = s; mostraVoce(s); disegna(); return true;
+                    if (trovata >= 0) { sopra = trovata; mostraVoce(trovata); disegna(); }
+                    return true;
                 }
                 if (k == VK_RETURN || k == VK_SPACE || (k == VK_RIGHT && sopra >= 0 && voci[sopra].sotto)) { scegli(sopra); return true; }
                 return true;

@@ -446,8 +446,7 @@ private:
                 ft.dwLowDateTime = u.LowPart; ft.dwHighDateTime = u.HighPart;
                 SYSTEMTIME utc{}, loc{};
                 if (FileTimeToSystemTime(&ft, &utc) && SystemTimeToTzSpecificLocalTime(nullptr, &utc, &loc)) {
-                    wchar_t b[8]; swprintf(b, 8, L"%02d:%02d", loc.wHour, loc.wMinute);
-                    return b;
+                    return testi::ora(loc.wHour, loc.wMinute);
                 }
             }
         }

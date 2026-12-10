@@ -10,6 +10,7 @@
 #pragma once
 #include "vetro.h"
 #include "testi.h"
+#include "vetrina.h"
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <vector>
@@ -20,20 +21,34 @@
 
 namespace anteprime {
 
+// stile delle anteprime (impostazione "Stile delle anteprime"): 0 queste schede, 1..3 quelle di vetro liquido di
+// vetrina.h (piedistallo, ventaglio, elenco). Lo mette applicaImpostazioni; vale dalla prossima apertura
+inline int stile = 2;
+
 class Anteprime {
 public:
     std::function<void(HWND)> scegli;           // clic su una scheda: porta davanti quella finestra
     std::function<void(HWND)> chiudiFinestra;   // clic sulla "x": la chiude (con l'animazione di chiusura)
 
-    bool aperta() const { return mostrata && !chiudendo; }
-    bool mouseSopra() const { for (const auto& s : schede) if (s->dentro) return true; return false; }
-    int icona() const { return iconaDi; }        // indice dell'icona del dock per cui sono aperte (-1 nessuna)
+    bool aperta() const { return vetrina.aperta() || (mostrata && !chiudendo); }
+    bool visibili() const { return vetrina.visibile() || mostrata; }   // (anche mentre si chiudono: il dock resta su)
+    bool mouseSopra() const { if (vetrina.mouseSopra()) return true; for (const auto& s : schede) if (s->dentro) return true; return false; }
+    int icona() const { return vetrina.aperta() ? vetrina.icona() : iconaDi; }   // indice dell'icona del dock per cui sono aperte (-1 nessuna)
+    // quanto il dock aspetta col mouse fuori prima di chiuderle (il ventaglio si richiude prima di sparire)
+    double attesa() const { return vetrina.aperta() ? vetrina.attesa() : 0.3; }
 
     // Apre (o rifa' per un'altra icona) dal lato interno del dock, accanto all'icona (rettangolo a riposo, coordinate dello
     // schermo; cima: il bordo interno del dock, una y o ai lati una x; latoDock_: vedi latoDock) e oltre il quale stanno le schede,
     // dentro l'area di lavoro, con le finestre nell'ordine dato (al massimo quelle che
     // entrano in larghezza). dietro: la finestra delle icone del dock, sotto la quale le schede escono e rientrano
     void apri(const std::vector<HWND>& finestre, RECT icona, LONG cima, RECT area, int indiceIcona, HWND dietro, int latoDock_ = 0) {
+        if (stile >= 1 && stile <= 3) {   // stili di vetro liquido (vetrina.h): queste schede, se aperte, se ne vanno
+            if (mostrata && !chiudendo) chiudi();
+            vetrina.scegli = scegli; vetrina.chiudiFinestra = chiudiFinestra;
+            vetrina.apri(finestre, icona, cima, area, indiceIcona, latoDock_, stile);
+            return;
+        }
+        vetrina.nascondiSubito();   // (stile cambiato con quelle aperte)
         for (auto& s : schede) s->togliMiniatura();
         // (cima: per il dock ai lati e' una x, il bordo interno; l'ancora sta li', all'altezza dell'icona)
         const POINT ancora = latoDock_ >= 2 ? POINT{cima, (icona.top + icona.bottom) / 2} : POINT{(icona.left + icona.right) / 2, cima};
@@ -100,6 +115,7 @@ public:
     // chiusura animata: lo stesso percorso dell'apertura all'indietro (le schede si restringono in quadrati che
     // rientrano dietro l'icona), l'ultima uscita per prima
     void chiudi() {
+        vetrina.chiudi();
         if (!mostrata || chiudendo) return;
         chiudendo = true;
         t0 = vetro::secondi() - (1 - g) * durata();
@@ -111,6 +127,7 @@ public:
     // (80 ms) mentre sono aperte. E' anche l'unico modo in cui la "x" toglie una scheda: la toglie la finestra che se
     // ne va davvero, non il clic, cosi' se l'app chiede "Salvare?" e si annulla la scheda resta (R20261119-205727-S1, S2)
     void riconcilia() {
+        vetrina.riconcilia();
         if (!mostrata || chiudendo) return;
         bool cambiate = false;
         for (int i = n - 1; i >= 0; i--) {
@@ -177,6 +194,7 @@ public:
     ~Anteprime() { for (auto& s : schede) s->togliMiniatura(); if (fTitolo) fTitolo->Release(); }
 
 private:
+    Vetrina vetrina;   // gli stili di vetro liquido (una finestra sua, creata alla prima apertura)
     static constexpr float LARGO = 200, ALTO = 130, TESTA = 30, PAD = 8, GAP = 12, SALITA = 7;
     static constexpr float RIENTRO = 10;   // margine della miniatura dentro il suo spazio (LARGO x ALTO)
     static constexpr int MAX = 8;
@@ -323,7 +341,7 @@ private:
             s.v.rt->SetTransform(D2D1::Matrix3x2F::Scale(s.sc, s.sc) * D2D1::Matrix3x2F::Translation(s.tx, s.ty));
             s.v.rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                                     D2D1::IdentityMatrix(), s.op), nullptr);
-            s.v.testo(s.titolo.empty() ? std::wstring(L"—") : s.titolo, fTitolo, {(PAD + 4) * d, PAD * d, (LARGO + 2 * PAD - 34) * d, (PAD + TESTA) * d}, s.v.inchiostro());
+            s.v.testo(s.titolo.empty() ? std::wstring(L"—") : testi::latino(s.titolo), fTitolo, {(PAD + 4) * d, PAD * d, (LARGO + 2 * PAD - 34) * d, (PAD + TESTA) * d}, s.v.inchiostro());
             // "x": cerchio rosso quando il mouse e' sopra
             const D2D1_RECT_F rx = rettX();
             const float cx = (rx.left + rx.right) / 2, cy = (rx.top + rx.bottom) / 2;

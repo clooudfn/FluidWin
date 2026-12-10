@@ -21,7 +21,9 @@
 #include <shobjidl.h>
 #include <propkey.h>
 #include <propvarutil.h>
+#include <commdlg.h>
 #include <dwmapi.h>
+#include <winhttp.h>
 #include "raggio.h"
 #include "sistema.h"
 #include "vetro.h"
@@ -53,6 +55,7 @@
 #include <mutex>
 #include <atomic>
 #include <utility>
+#include <thread>
 #include <unordered_set>
 #include <deque>
 #include <functional>
@@ -104,6 +107,7 @@ static const UINT_PTR TIMER_DESKTOP = 12; // "Mostra il desktop" / "Ripristina l
 static const UINT_PTR TIMER_ANTEPRIME = 13; // anteprime delle finestre: quando aprirle e chiuderle (ogni 80 ms, solo col mouse sul dock o aperte)
 static const UINT_PTR TIMER_TESTA = 14;     // testa del dock (musica e timer): ridisegno a ~16 fotogrammi al secondo, solo mentre c'e'
 static const wchar_t* const AVVIO_LAUNCHER = L"*launcher";   // la voce "App" del dock
+static const wchar_t* const AVVIO_GIOCHI = L"*giochi";       // la voce "Giochi" del dock
 static const wchar_t* const AVVIO_CONTROLLO = L"*controllo";   // l'ultima voce: il centro di controllo
 static const wchar_t* const AVVIO_PILA = L"*pila";             // pila della cartella Download (prima del cestino)
 static const wchar_t* const AVVIO_CESTINO = L"*cestino";       // cestino (prima del centro di controllo)
@@ -594,6 +598,7 @@ public:
     // Lingua dell'interfaccia cambiata: date, nomi delle voci fisse e pannelli si rifanno nella lingua nuova
     void linguaCambiata() {
         testoOra.clear();   // le date si ricalcolano anche se l'ora non e' cambiata
+        for (auto& v : voci) if (v.avvio == AVVIO_GIOCHI) v.nome = testi::t(L"Giochi", L"Games");
         aggiornaStato(true);
         appDaAggiornare = true; dirty = true; pDirty = true; lDirty = true;
     }
@@ -756,7 +761,8 @@ public:
             if (fg) GetWindowThreadProcessId(fg, &pid);
             if (fg && pid != GetCurrentProcessId()) { scrivi("impostazioni nel centro: un'altra app in primo piano, si chiude"); chiudiTutte(); }
         }
-        if (lAperto && !lChiusura && GetForegroundWindow() != launcher && adesso() - lT0 > 0.6) chiudiLauncher();
+        if (lAperto && lModoGiochi && !lChiusura && (++giroGiochiAttivi % 4 == 0)) aggiornaGiochiInEsecuzione();
+        if (lAperto && !lChiusura && !lDialogoAperto && GetForegroundWindow() != launcher && adesso() - lT0 > 0.6) chiudiLauncher();
     }
 
     // Dove deve entrare il genio per questa finestra: l'icona della sua app nel dock (coordinate schermo)
@@ -858,6 +864,10 @@ public:
         // app a schermo intero (vedi schermoIntero): giu' anche col dock fisso, che altrimenti coprirebbe il video
         if (appSchermoIntero) { n = true; if (!*perche) snprintf(perche, sizeof(perche), "app a schermo intero"); }
         if (!forza && n == vuoleNascondersi) return;
+        // il dock e' su e qualcosa lo tiene su (anteprime, menu, pannelli) o il mouse e' sulle icone: resta su come se
+        // fosse risalito dal bordo, e scende quando il mouse se ne va (controllaBordo). Prima scendeva subito, sotto
+        // il mouse o con le anteprime ancora aperte
+        if (n && !vuoleNascondersi && (tenutoSu() || mouseSulDock)) { rivelato = true; fuoriDal = -1; }
         vuoleNascondersi = n; dirty = true;
         if (registro) { char b[360]; snprintf(b, 360, "a scomparsa: %s (primo piano %ls) %s", n ? "nascosto" : "visibile", c, perche); scrivi(b); }
         aggiornaTimerBordo();
@@ -894,7 +904,7 @@ public:
     // mentre il dock risale finiva poi sotto di lui (R20261120-145131-S2)
     RECT fasciaSu(HMONITOR m) const {
         if (!attivo || nascostoSchermoIntero || MonitorFromRect(&schermo, MONITOR_DEFAULTTONEAREST) != m) return RECT{};
-        const bool restaGiu = vuoleNascondersi && !rivelato && nessunaScheda() && !dockSu && !lAperto;
+        const bool restaGiu = vuoleNascondersi && !rivelato && !tenutoSu();
         if (restaGiu) return RECT{};
         return aSchermo({0, std::floor(yBaseRiposo() - S - PAD - 2 * dpi), (float)W, (float)H});
     }
@@ -941,6 +951,13 @@ public:
         oraNelDock = si;
         if (!si) { rettOra = {}; oraSopra = oraPremuta = false; }
         dirty = true;
+    }
+    void impostaGiochi(bool si) {
+        if (si == mostraGiochi) return;
+        mostraGiochi = si;
+        if (!si && lAperto && lModoGiochi) chiudiLauncher();
+        if (lAperto && !lModoGiochi) filtra();
+        if (attivo) aggiornaApp();
     }
     // impostazioni del dock: a scomparsa (spento: resta su anche sopra le finestre ingrandite, che restano grandi
     // quanto lo schermo; sotto le app a schermo intero e i giochi si toglie comunque).
@@ -1065,6 +1082,14 @@ private:
     void segnaLancio(const Voce& v) { lanci.push_back({chiave(v), v.exe, v.aumid, adesso(), v.sqPrima, v.sqDopo}); }
 
 public:
+    // per le prove (solo con --log): la piastrella "Impostazioni" del centro di controllo aperto, come col clic
+    void provaPiastrellaImpostazioni();
+    // per le prove (solo con --log): "Chiudi" o "Forza chiusura" di un'app in background, come dal tasto destro
+    void provaChiudiSfondo(const std::wstring& exe, bool forza) { chiudiAppSfondo(minuscolo(exe), L"prova", forza, pannello); }
+    // impostazioni come pagina del centro di controllo (vedi centro.h); false: non si puo', restano una finestra a parte
+    bool apriImpostazioniDaFuori();
+    // per le prove (solo con --log, #61): aggiunge al dock come "Aggiungi al dock"
+    void provaAggiungi(const std::wstring& nome, const std::wstring& exe) { aggiungiAlDock(nome, exe, L"", exe); }
     // per le prove (solo con --log): nome, exe, finestre e rettangolo a schermo di ogni icona
     void scriviIcone() {
         if (!registro) return;
@@ -1157,6 +1182,7 @@ private:
     HMONITOR bordoAltro = nullptr; double bordoAltroDa = -1;   // mouse sul bordo in basso di un altro schermo, da quando
     // impostazione: ora e data in fondo al dock, dopo il centro di controllo (larghezzaCoda)
     bool oraNelDock = false;
+    bool mostraGiochi = false;   // come l'impostazione: spento di serie
     double presenzaOraDock = 0, velocitaOraDock = 0;
     // Testa del dock (1.3.0, notch a scomparsa): all'inizio del dock, speculare a ora e data in fondo, una capsula con la
     // musica (copertina e barrette), il timer in corso (anello e tempo che resta) e i segni di "Tieni sveglio" e "Non
@@ -1242,6 +1268,18 @@ private:
         if (registro) { char b[120]; snprintf(b, 120, "spazio del dock: %ld px sul lato %d (%ld,%ld-%ld,%ld)", (long)alto, lato, ab.rc.left, ab.rc.top, ab.rc.right, ab.rc.bottom); scrivi(b); }
     }
     bool vuoleNascondersi = false, rivelato = false;
+    int menuDock = 0;   // menu del tasto destro del dock aperti (mostraMenu)
+    // Il dock resta su: pannelli, launcher, anteprime delle finestre (anche mentre si chiudono animate), menu del
+    // tasto destro del dock, riordino delle icone. Prima i menu del dock non c'erano e le anteprime contavano solo
+    // finche' non cominciavano a chiudersi; e il nascondersi per la finestra in primo piano (controllaFinestre) non
+    // guardava le anteprime: il dock scendeva con le anteprime o il menu ancora su
+    bool tenutoSu() const { return lAperto || !nessunaScheda() || dockSu || ant.visibili() || menuDock > 0 || trascinando; }
+    UINT mostraMenu(const std::vector<menu::Voce>& v, POINT p) {
+        menuDock++;
+        const UINT s = menu::mostra(v, p, icone, lato == 0);
+        menuDock--; dirty = true;
+        return s;
+    }
     double yNascosto = 0, velNascosto = 0;   // px sotto la posizione normale (dock)
     double rivelaFino = 0, fuoriDal = -1;    // comparsa temporanea (per il genio) e da quando il mouse e' lontano
     float zonaDockL = 0, zonaDockR = 0;      // dove sta il dock (coordinate finestra), per capire a chi e' vicino il mouse
@@ -1598,10 +1636,69 @@ private:
     // ---- icone ----
     // pixel dell'icona (premoltiplicati), senza Direct2D: si puo' chiamare anche da un altro thread
     static bool pixelIcona(const std::wstring& percorso, int lato, int& w, int& h, std::vector<UINT>& px) {
+        auto finisce = [&](const wchar_t* est) {
+            const size_t n = wcslen(est);
+            return percorso.size() >= n && !_wcsicmp(percorso.c_str() + percorso.size() - n, est);
+        };
+        const bool imgWic = finisce(L".ico") || finisce(L".png") || finisce(L".jpg") || finisce(L".jpeg") || finisce(L".bmp") || finisce(L".webp");
+        if (imgWic && lato > 0) {
+            IWICImagingFactory* wic = nullptr;
+            IWICBitmapDecoder* dec = nullptr;
+            IWICBitmapFrameDecode* fr = nullptr;
+            IWICBitmapClipper* cl = nullptr;
+            IWICBitmapScaler* sc = nullptr;
+            IWICFormatConverter* cv = nullptr;
+            bool ok = false;
+            if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) && wic &&
+                SUCCEEDED(wic->CreateDecoderFromFilename(percorso.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) && dec) {
+                UINT cnt = 0;
+                dec->GetFrameCount(&cnt);
+                UINT best = 0;
+                ULONGLONG bestArea = 0;
+                for (UINT i = 0; i < cnt; i++) {
+                    IWICBitmapFrameDecode* tf = nullptr;
+                    if (SUCCEEDED(dec->GetFrame(i, &tf)) && tf) {
+                        UINT tw = 0, th = 0;
+                        if (SUCCEEDED(tf->GetSize(&tw, &th)) && (ULONGLONG)tw * th > bestArea) {
+                            bestArea = (ULONGLONG)tw * th;
+                            best = i;
+                        }
+                        tf->Release();
+                    }
+                }
+                UINT fw = 0, fh = 0;
+                if (SUCCEEDED(dec->GetFrame(best, &fr)) && fr && SUCCEEDED(fr->GetSize(&fw, &fh)) && fw && fh) {
+                    IWICBitmapSource* src = fr;
+                    if (fw != fh) {
+                        const UINT q = std::min(fw, fh);
+                        const WICRect rc{(INT)(fw - q) / 2, (INT)(fh - q) / 2, (INT)q, (INT)q};
+                        if (SUCCEEDED(wic->CreateBitmapClipper(&cl)) && cl && SUCCEEDED(cl->Initialize(fr, &rc))) src = cl;
+                        else src = nullptr;
+                    }
+                    if (src && SUCCEEDED(wic->CreateBitmapScaler(&sc)) && sc &&
+                        SUCCEEDED(sc->Initialize(src, (UINT)lato, (UINT)lato, (WICBitmapInterpolationMode)4 /* WICBitmapInterpolationModeHighQualityCubic, absent from MinGW wincodec.h */)) &&
+                        SUCCEEDED(wic->CreateFormatConverter(&cv)) && cv &&
+                        SUCCEEDED(cv->Initialize(sc, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
+                        px.resize((size_t)lato * lato);
+                        if (SUCCEEDED(cv->CopyPixels(nullptr, (UINT)(lato * 4), (UINT)(lato * lato * 4), (BYTE*)px.data()))) {
+                            w = h = lato;
+                            ok = true;
+                        } else {
+                            px.clear();
+                        }
+                    }
+                }
+            }
+            for (IUnknown* u : {(IUnknown*)cv, (IUnknown*)sc, (IUnknown*)cl, (IUnknown*)fr, (IUnknown*)dec, (IUnknown*)wic})
+                if (u) u->Release();
+            if (ok) return true;
+        }
         IShellItemImageFactory* fab = nullptr;
         if (FAILED(SHCreateItemFromParsingName(percorso.c_str(), nullptr, IID_PPV_ARGS(&fab)))) return false;
+        const bool img = finisce(L".jpg") || finisce(L".jpeg") || finisce(L".png") || finisce(L".bmp") || finisce(L".webp");
         HBITMAP hb = nullptr;
-        HRESULT hr = fab->GetImage({lato, lato}, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hb);
+        HRESULT hr = fab->GetImage({lato, lato}, img ? SIIGBF_BIGGERSIZEOK : (SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK), &hb);
+        if (!img && (FAILED(hr) || !hb)) { hb = nullptr; hr = fab->GetImage({lato, lato}, SIIGBF_BIGGERSIZEOK, &hb); }
         fab->Release();
         if (FAILED(hr) || !hb) return false;
         BITMAP bm{}; GetObject(hb, sizeof(bm), &bm);
@@ -1922,13 +2019,16 @@ private:
         std::vector<Voce> nuove;
         // 0) prima icona: il launcher di tutte le app (disegnata dal dock, senza finestre)
         { Voce l; l.fissata = true; l.avvio = AVVIO_LAUNCHER; l.nome = testi::t(L"App", L"App"); nuove.push_back(std::move(l)); }
+        // pulsante Giochi (PR #25), subito dopo "App"
+        if (mostraGiochi) { Voce g; g.fissata = true; g.avvio = AVVIO_GIOCHI; g.nome = testi::t(L"Giochi", L"Games"); nuove.push_back(std::move(g)); }
+        const size_t nTesta = nuove.size();
         // 1) aggiunte alla barra: la copia di controllaFissate (la prima volta letta qui, poi da un thread di lavoro)
         controllaFissate(!fissateOk && fissateCache.empty() && voci.empty());
         for (const Voce& f : fissateCache) nuove.push_back(f);
         const size_t fissate = nuove.size();
         // aggiunte nell'ordine scelto trascinandole (#23); quelle non ancora in elenco (aggiunte dopo) in fondo, nel loro
         if (!ordineFissate.empty())
-            std::stable_sort(nuove.begin() + 1, nuove.begin() + fissate, [&](const Voce& a, const Voce& b) {
+            std::stable_sort(nuove.begin() + nTesta, nuove.begin() + fissate, [&](const Voce& a, const Voce& b) {
                 return std::find(ordineFissate.begin(), ordineFissate.end(), a.avvio) < std::find(ordineFissate.begin(), ordineFissate.end(), b.avvio);
             });
         // 2) finestre aperte: si agganciano all'app fissata corrispondente, o creano una nuova voce
@@ -2015,12 +2115,13 @@ private:
                     break;
                 }
             }
-            if (!v.icona && v.avvio != AVVIO_LAUNCHER && v.avvio != AVVIO_CONTROLLO && v.avvio != AVVIO_CESTINO) {
+            if (!v.icona && v.avvio != AVVIO_LAUNCHER && v.avvio != AVVIO_GIOCHI && v.avvio != AVVIO_CONTROLLO && v.avvio != AVVIO_CESTINO) {
                 // all'avvio subito (non c'e' ancora niente da animare); poi dal thread delle icone, senza fermare il dock
                 if (primaVolta) v.icona = caricaIcona(sorgenteIcona(v));
                 else chiediIcona(sorgenteIcona(v), 256);
                 if (!vecchiaTrovata && !primaVolta) v.scala = 0;   // voce nuova: cresce da zero
             }
+            if (!vecchiaTrovata && !primaVolta && v.avvio == AVVIO_GIOCHI) v.scala = 0;
         }
         // le app chiuse restano al loro posto mentre si restringono
         size_t fissateTot = fissate;
@@ -2061,10 +2162,16 @@ private:
     // ---- riordino trascinando (#23) ----
     // x di ogni icona come la disegnerebbe adesso render (lente compresa, senza gli scostamenti dx)
     std::vector<float> posizioniAdesso() const { return disponi(dimensioni(posizioniRiposo())); }
+    size_t nVociTesta() const {
+        size_t n = 0;
+        while (n < voci.size() && (voci[n].avvio == AVVIO_LAUNCHER || voci[n].avvio == AVVIO_GIOCHI)) n++;
+        return n;
+    }
     // gruppo della voce i: [inizio, fine) delle aggiunte alla barra o delle altre aperte (vuoto: non si sposta)
     std::pair<size_t, size_t> gruppo(int i) const {
-        if (i < 1 || i >= (int)primaFine || voci[i].uscente) return {0, 0};
-        return (size_t)i < primaNonFissata ? std::make_pair((size_t)1, primaNonFissata) : std::make_pair(primaNonFissata, primaFine);
+        const size_t testa = nVociTesta();
+        if (i < (int)testa || i >= (int)primaFine || voci[i].uscente) return {0, 0};
+        return (size_t)i < primaNonFissata ? std::make_pair(testa, primaNonFissata) : std::make_pair(primaNonFissata, primaFine);
     }
     bool trascinabile(int i) const { const auto [a, b] = gruppo(i); return b > a + 1; }
 
@@ -2103,7 +2210,7 @@ private:
     // l'ordine di adesso diventa quello che aggiornaApp rispetta
     void ricordaOrdine() {
         std::vector<std::wstring> f;
-        for (size_t i = 1; i < primaNonFissata && i < voci.size(); i++) if (voci[i].fissata) f.push_back(voci[i].avvio);
+        for (size_t i = nVociTesta(); i < primaNonFissata && i < voci.size(); i++) if (voci[i].fissata) f.push_back(voci[i].avvio);
         // (anche quelle in elenco ma non trovate adesso, per esempio collegamenti spariti per un attimo: restano in fondo)
         for (const auto& k : ordineFissate) if (std::find(f.begin(), f.end(), k) == f.end()) f.push_back(k);
         ordineFissate = std::move(f);
@@ -2331,7 +2438,7 @@ private:
             // (pannello, impostazioni o anteprime delle finestre aperti: il dock resta su; le anteprime senza il dock
             // sotto restavano sospese a mezz'aria)
             // (anche durante il riordino delle icone: il mouse puo' salire, il dock non deve scendere, R20261120-013029-S2)
-            if (vicino || lAperto || !nessunaScheda() || dockSu || ant.aperta() || trascinando) fuoriDal = -1;
+            if (vicino || tenutoSu()) fuoriDal = -1;
             else if (fuoriDal < 0) fuoriDal = adesso();
             else if (adesso() - fuoriDal > 0.35) { rivelato = false; fuoriDal = -1; dirty = true; aggiornaTimerBordo(); }
         }
@@ -2758,7 +2865,7 @@ private:
             movimento = true;
         }
         // con un pannello del centro di controllo aperto (anche dal notch) il dock resta su; scende quando si chiude
-        const bool giu = !presaDock && (spostamento || (vuoleNascondersi && !rivelato && t > rivelaFino && !lAperto && nessunaScheda() && !dockSu));
+        const bool giu = !presaDock && (spostamento || (vuoleNascondersi && !rivelato && t > rivelaFino && !tenutoSu()));
         if (giu) movimento |= molla(yNascosto, velNascosto, fuori, 260, 0.9);
         else movimento |= molla(yNascosto, velNascosto, 0, 340, 0.42);
         if (vuoleNascondersi && t <= rivelaFino) movimento = true;   // allo scadere della comparsa temporanea deve riscendere
@@ -2857,6 +2964,7 @@ private:
             dritto((r.left + r.right) / 2, (r.top + r.bottom) / 2);   // (icona e numero dritti anche ai lati e in alto)
             if (v.icona) dc->DrawBitmap(v.icona, r, alfa, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
             else if (v.avvio == AVVIO_LAUNCHER) disegnaIconaApp(r, alfa, scuro);
+            else if (v.avvio == AVVIO_GIOCHI) disegnaIconaGiochi(r, alfa, scuro);
             else if (v.avvio == AVVIO_CONTROLLO) disegnaIconaControllo(r, alfa, scuro);
             else if (v.avvio == AVVIO_CESTINO) disegnaIconaCestino(r, alfa, scuro, dropSopra == (int)i);
             else {
@@ -2874,10 +2982,10 @@ private:
                 scrivi(b, fmtNome, {bx, by, bx + lb, by + 2 * rb});
             }
             piano();
-            // app aperte: una lineetta per finestra, affiancate, al massimo tre (una anche sotto App e il centro di
+            // app aperte: una lineetta per finestra, affiancate, al massimo tre (una anche sotto App, Giochi e il centro di
             // controllo mentre sono aperti). Prima erano puntini piu' lontani dall'icona: col dock ai lati uscivano dal
             // bordo del vetro. Le lineette stanno piu' vicine all'icona e sono basse, quindi restano dentro
-            if (!v.finestre.empty() || (v.avvio == AVVIO_CONTROLLO && !nessunaScheda()) || (v.avvio == AVVIO_LAUNCHER && lAperto && !lChiusura)) {
+            if (!v.finestre.empty() || (v.avvio == AVVIO_CONTROLLO && !nessunaScheda()) || (v.avvio == AVVIO_LAUNCHER && lAperto && !lChiusura && !lModoGiochi) || (v.avvio == AVVIO_GIOCHI && lAperto && !lChiusura && lModoGiochi)) {
                 pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.85f * sc) : D2D1::ColorF(0, 0, 0, 0.62f * sc));
                 const int linee = (int)std::clamp<size_t>(v.finestre.size(), 1, 3);
                 const float lung = (linee == 1 ? 12.0f : 7.0f) * dpi, spazio = 3.0f * dpi, alto = 2.4f * dpi;
@@ -3377,7 +3485,8 @@ private:
     void disegnaEtichetta(bool scuro) {
         const float a = (float)etichettaAlfa;
         IDWriteTextLayout* lay = nullptr;
-        if (FAILED(fdw->CreateTextLayout(etichettaTesto.c_str(), (UINT32)etichettaTesto.size(), testo, 800, 40, &lay))) return;
+        const std::wstring vista = testi::latino(etichettaTesto);   // (nome dell'app o brano: in arabo si isola)
+        if (FAILED(fdw->CreateTextLayout(vista.c_str(), (UINT32)vista.size(), testo, 800, 40, &lay))) return;
         DWRITE_TEXT_METRICS tm{}; lay->GetMetrics(&tm);
         float lw = tm.widthIncludingTrailingWhitespace + 22 * dpi;
         const float lh = 28 * dpi;
@@ -3511,9 +3620,9 @@ private:
         aggiornaLingua();
         SYSTEMTIME st; GetLocalTime(&st);
         wchar_t b[96];
-        swprintf(b, 96, L"%02d:%02d", st.wHour, st.wMinute);
-        if (testoOra != b) {
-            testoOra = b;
+        const std::wstring oraAdesso = testi::ora(st.wHour, st.wMinute);   // (24 o 12 ore: cambiare l'opzione la rifa' qui)
+        if (testoOra != oraAdesso) {
+            testoOra = oraAdesso;
             const wchar_t* loc = testi::locale();
             if (GetDateFormatEx(loc, 0, &st, testi::t(L"ddd d MMM", L"ddd, MMM d"), b, 96, nullptr)) testoData = b;
             if (GetDateFormatEx(loc, 0, &st, testi::t(L"dddd d MMMM yyyy", L"dddd, MMMM d, yyyy"), b, 96, nullptr)) { testoDataLunga = b; if (!testoDataLunga.empty()) testoDataLunga[0] = (wchar_t)towupper(testoDataLunga[0]); }
@@ -4132,6 +4241,16 @@ private:
 
     void apriAppSfondo(const AppSfondo& a);
 
+    // chiusura di un'app in background dal tasto destro (roadmap 1.6.0): prima gentile (come all'uscita da Windows),
+    // poi, se dopo 3 s e' ancora aperta, "Forza chiusura". Esito: 0 chiusa, 1 ancora aperta, 2 non si puo' (app
+    // avviata come amministratore o processo protetto)
+    static bool chiudibile(const AppSfondo& a);
+    static std::vector<DWORD> processiDi(const std::wstring& exe);
+    static int chiudiProcessi(const std::wstring& exe, bool forza);
+    void chiudiAppSfondo(const std::wstring& exe, const std::wstring& nome, bool forza, HWND h);
+    std::unordered_set<std::wstring> sfondoResistenti;   // non si sono chiuse con le buone: il menu offre la forzata
+    bool lavoroChiusura = false;
+
     void eseguiPannello(const Elemento& e);
 
     int elementoIn(float x, float y) const;
@@ -4255,7 +4374,21 @@ private:
     }
 
     // ---- launcher: tutte le app, con la ricerca (tasto Win o icona "App" del dock) ----
-    struct AppL { std::wstring nome, avvio, minuscolo; ID2D1Bitmap1* icona = nullptr; bool provata = false; };
+    struct AppL {
+        std::wstring nome, avvio, argomenti, minuscolo, iconaFile, cartella;
+        bool manuale = false;
+        bool iconaPers = false;
+        bool nomePers = false;
+        bool preferito = false;
+        ULONGLONG ultimoAvvio = 0;
+        std::wstring argomentiExtra;
+        bool comeAdmin = false;
+        DWORD pidInEsecuzione = 0;
+        ID2D1Bitmap1* icona = nullptr;
+        bool provata = false;
+    };
+    static std::wstring sorgenteIconaL(const AppL& a) { return a.iconaFile.empty() ? a.avvio : a.iconaFile; }
+    static std::wstring chiaveGioco(const AppL& a) { return minuscolo(a.argomenti.empty() ? a.avvio : (a.avvio + L" " + a.argomenti)); }
     HWND launcher = nullptr, vetroLauncher = nullptr;
     IDXGISwapChain1* scL = nullptr; IDCompositionTarget* targetL = nullptr; IDCompositionVisual* visualL = nullptr;
     IDCompositionEffectGroup* effettoL = nullptr; ID2D1Bitmap1* bersaglioL = nullptr;
@@ -4265,7 +4398,11 @@ private:
     bool lRipreso = false;                 // primo piano gia' ripreso una volta dopo l'apertura (vedi WM_ACTIVATE)
     RECT rettLauncher{};                   // il launcher vero e proprio (la finestra arriva piu' in basso, fino all'icona)
     POINT ancora{};                        // icona "App": da qui cresce e qui rientra (coordinate della finestra)
-    std::vector<AppL> tutteApp;
+    std::vector<AppL> tutteApp, tuttiGiochi;
+    bool lModoGiochi = false, lavoroGiochi = false, lDialogoAperto = false, lScaricaIconeInCorso = false;
+    double gLetto = -1e9;
+    std::vector<AppL>& elencoAttivo() { return lModoGiochi ? tuttiGiochi : tutteApp; }
+    const std::vector<AppL>& elencoAttivo() const { return lModoGiochi ? tuttiGiochi : tutteApp; }
     std::vector<int> filtrate;
     std::wstring query;
     bool lAperto = false, lChiusura = false, lDirty = false, lAnim = false, lRegione = false, lMouseDentro = false;
@@ -4282,6 +4419,9 @@ private:
     float lPresaY = 0; double lPresaScroll = 0;
     int lSel = 0, lSopra = -1;
     bool lSopraEnergia = false;
+    bool lOrdineRecenti = true;
+    bool lSopraOrdine = false;
+    int giroGiochiAttivi = 0;
     // File e cartelle nel launcher (indice.h; issue #14: "la ricerca mostra solo le app"). Mentre si scrive, 0,2 s dopo
     // l'ultimo tasto, un thread chiede all'indice di Windows; sotto la griglia compare la sezione con i risultati del
     // testo lFileTesto e, in fondo, "Cerca in Esplora file". lFileGen scarta i risultati di un testo vecchio; lFileH e'
@@ -4354,6 +4494,32 @@ private:
 
     static std::vector<AppL> elencaTutteApp();
 
+    void leggiTuttiGiochi(bool subito = false);
+    void applicaTuttiGiochi(std::vector<AppL> nuovi);
+    static std::vector<AppL> elencaTuttiGiochi();
+    static std::unordered_set<std::wstring> leggiGiochiNascosti();
+    static void salvaGiochiNascosti(const std::unordered_set<std::wstring>& s);
+    static std::vector<std::pair<std::wstring, std::wstring>> leggiGiochiAggiunti();
+    static void salvaGiochiAggiunti(const std::vector<std::pair<std::wstring, std::wstring>>& el);
+    static std::unordered_map<std::wstring, std::wstring> leggiMappaGiochi(const wchar_t* valore);
+    static void salvaMappaGiochi(const wchar_t* valore, const std::unordered_map<std::wstring, std::wstring>& m);
+    static std::unordered_map<std::wstring, std::wstring> leggiIconeGiochi();
+    static void salvaIconeGiochi(const std::unordered_map<std::wstring, std::wstring>& m);
+    static std::unordered_map<std::wstring, std::wstring> leggiNomiGiochi();
+    static void salvaNomiGiochi(const std::unordered_map<std::wstring, std::wstring>& m);
+    static auto leggiGiochiPreferiti() -> std::unordered_set<std::wstring>;
+    static auto salvaGiochiPreferiti(const std::unordered_set<std::wstring>& s) -> void;
+    static auto leggiGiochiRecenti() -> std::unordered_map<std::wstring, ULONGLONG>;
+    static auto salvaGiochiRecenti(const std::unordered_map<std::wstring, ULONGLONG>& m) -> void;
+    static auto leggiOpzioniGiochi() -> std::unordered_map<std::wstring, std::pair<bool, std::wstring>>;
+    static auto salvaOpzioniGiochi(const std::unordered_map<std::wstring, std::pair<bool, std::wstring>>& m) -> void;
+    static auto leggiOrdineRecenti() -> bool;
+    static auto salvaOrdineRecenti(bool rec) -> void;
+    static auto leggiChiaveSteamGridDB() -> std::wstring;
+    static auto salvaChiaveSteamGridDB(const std::wstring& k) -> void;
+    static auto scaricaIconaGiocoOnline(const AppL& a, const std::wstring& apiKey) -> std::wstring;
+    bool appartieneAiGiochi(const AppL& a) const;
+
     static bool iniziali(const std::wstring& nome, const std::wstring& q);
     static bool sottosequenza(const std::wstring& nome, const std::wstring& q);
     void filtra();
@@ -4384,7 +4550,8 @@ public:
 
     void apriCentro(int tipo);
 
-    // apertura in attesa che l'altro (launcher o centro di controllo) abbia finito di chiudersi: 1 launcher, 2 centro
+    // apertura in attesa che l'altro (launcher o centro di controllo) abbia finito di chiudersi: 1 launcher, 2 centro,
+    // 3 impostazioni (apriImpostazioniDaFuori)
     int dopo = 0, dopoTipo = 0; double dopoT0 = 0;
     void apriDopo(int cosa, int tipo);
     void suTimerDopo();
@@ -4433,7 +4600,7 @@ public:
         if (fino > rivelaFino) { const bool prima = adesso() <= rivelaFino; rivelaFino = fino; if (!prima) { dirty = true; posizionaVetri(); } }
     }
 
-    void apriLauncher();
+    void apriLauncher(bool giochi = false);
 
 private:
     void chiudiLauncher();
@@ -4446,9 +4613,47 @@ private:
 
     D2D1_RECT_F rettEnergia() const;
 
+    auto rettOrdineGiochi() const -> D2D1_RECT_F;
+
+    auto ordinaGiochi() -> void;
+
+    auto registraAvvioGioco(const AppL& a) -> void;
+
+    auto lanciaGioco(const AppL& a) -> void;
+
+    auto alternaPreferitoGioco(const AppL& a) -> void;
+
+    auto opzioniGioco(const AppL& a) -> void;
+
+    auto aggiornaGiochiInEsecuzione() -> void;
+
+    auto chiudiGiocoInEsecuzione(const AppL& a, bool forza = false) -> void;
+
     void menuApp(int i, POINT pt);
 
-    void aggiungiAlDock(const std::wstring& nome, const std::wstring& exe, const std::wstring& id, const std::wstring& avvio);
+    void menuGioco(int i, POINT pt);
+
+    void menuSpazioGiochi(POINT pt);
+
+    void aggiungiGiocoDialogo();
+
+    void aggiungiGiocoFile(const std::wstring& percorso);
+
+    void cambiaIconaGioco(const AppL& a);
+
+    void rinominaGioco(const AppL& a);
+
+    auto scaricaIconaGioco(const AppL& a) -> void;
+
+    auto scegliIconaOnline(const AppL& a) -> void;
+
+    auto scaricaTutteIconeOnline() -> void;
+
+    auto impostaChiaveSteamGridDB() -> void;
+
+    auto dialogoTestoVetro(const std::wstring& titolo, const std::wstring& sottotitolo, const std::wstring& iniziale, const std::wstring& conferma, std::wstring& out, bool consentiVuoto = false) -> bool;
+
+    void aggiungiAlDock(const std::wstring& nome, const std::wstring& exe, const std::wstring& id, const std::wstring& avvio, const std::wstring& icona = L"", const std::wstring& argomenti = L"");
 
     void menuEnergia(POINT pt);
 
@@ -4457,6 +4662,8 @@ private:
     void selezionaVisibile();
 
     void disegnaIconaApp(const D2D1_RECT_F& r, float alfa, bool scuro);
+
+    void disegnaIconaGiochi(const D2D1_RECT_F& r, float alfa, bool scuro);
 
     // cestino: piastrella di vetro e secchio con coperchio (pieno o vuoto, uguale:
     // l'utente non voleva i fogli che spuntavano).
@@ -4852,7 +5059,7 @@ private:
         POINT pt; GetCursorPos(&pt);
         float x = 0, y = 0; logicoSchermo(pt, x, y);
         const int i = iconaInPunto(x, y);
-        return i >= 0 && voci[i].avvio == AVVIO_LAUNCHER;
+        return i >= 0 && (voci[i].avvio == AVVIO_LAUNCHER || voci[i].avvio == AVVIO_GIOCHI);
     }
     int iconaInPunto(float x, float y) const {
         for (size_t i = 0; i < voci.size(); i++) {
@@ -4901,7 +5108,8 @@ private:
     void clic(int i) {
         if (i < 0 || i >= (int)voci.size() || voci[i].uscente) return;
         Voce& v = voci[i];
-        if (v.avvio == AVVIO_LAUNCHER) { apriLauncher(); return; }
+        if (v.avvio == AVVIO_LAUNCHER) { apriLauncher(false); return; }
+        if (v.avvio == AVVIO_GIOCHI) { apriLauncher(true); return; }
         if (v.avvio == AVVIO_CONTROLLO) { apriCentro(P_CONTROLLO); return; }
         if (v.avvio == AVVIO_PILA) { apriPila(v); return; }
         if (v.avvio == AVVIO_CESTINO) { ShellExecuteW(nullptr, L"open", L"shell:RecycleBinFolder", nullptr, nullptr, SW_SHOWNORMAL); return; }
@@ -5163,16 +5371,19 @@ private:
         const bool libero = premuta < 0 && !trascinando && menu::aperti == 0 && !lAperto && nessunaScheda() && attivo;
         const int s = (mouseDentro && mouseSulDock && libero) ? sopra : -1;
         const bool conFinestre = s >= 0 && s < (int)voci.size() && !voci[s].uscente && !voci[s].finestre.empty() && !anteprimaPropriaASchermoIntero(s) &&
-                                 voci[s].avvio != AVVIO_LAUNCHER && voci[s].avvio != AVVIO_CONTROLLO;
+                                 voci[s].avvio != AVVIO_LAUNCHER && voci[s].avvio != AVVIO_GIOCHI && voci[s].avvio != AVVIO_CONTROLLO;
         if (s != antCandidata) { antCandidata = s; antSopraT = ora; }
         if (ant.aperta()) {
             ant.riconcilia();   // (via le schede delle finestre chiuse, anche con il mouse sopra)
             if (!ant.aperta()) return;
-            if (!libero || anteprimaPropriaASchermoIntero(ant.icona())) { ant.chiudi(); return; }
+            if (!libero || anteprimaPropriaASchermoIntero(ant.icona())) {
+                if (registro) { char b[160]; snprintf(b, 160, "anteprime: chiuse (premuta %d, trascino %d, menu %d, launcher %d, pannelli %d, schermo intero %d, attivo %d)", premuta, (int)trascinando, menu::aperti, (int)lAperto, (int)!nessunaScheda(), (int)anteprimaPropriaASchermoIntero(ant.icona()), (int)attivo); scrivi(b); }
+                ant.chiudi(); return;
+            }
             if (ant.mouseSopra() || s == ant.icona()) { antFuoriT = -1; return; }
             if (conFinestre && ora - antSopraT > 0.15) { apriAnteprime(s); return; }   // un'altra icona: passa a quella
             if (antFuoriT < 0) antFuoriT = ora;
-            else if (ora - antFuoriT > 0.3) { ant.chiudi(); antFuoriT = -1; }
+            else if (ora - antFuoriT > ant.attesa()) { if (registro) scrivi("anteprime: chiuse, mouse fuori"); ant.chiudi(); antFuoriT = -1; }
             return;
         }
         if (anteprimeAccese && conFinestre && ora - antSopraT >= 0.5) { apriAnteprime(s); return; }
@@ -5245,7 +5456,7 @@ private:
         // Spazio vuoto del dock, launcher e centro di controllo: le impostazioni di FluidWin. Prima il tasto destro li'
         // non faceva niente, e le impostazioni si aprivano solo dal centro di controllo, dalla ricerca o dall'icona
         // nell'area di notifica (nascosta con la barra di Windows): difficili da trovare
-        const bool suApp = i >= 0 && i < (int)voci.size() && voci[i].avvio != AVVIO_LAUNCHER && voci[i].avvio != AVVIO_CONTROLLO;
+        const bool suApp = i >= 0 && i < (int)voci.size() && voci[i].avvio != AVVIO_LAUNCHER && voci[i].avvio != AVVIO_GIOCHI && voci[i].avvio != AVVIO_CONTROLLO;
         if (!suApp) {
             if (i >= 0 && i < (int)voci.size() && voci[i].uscente) return;
             SetForegroundWindow(icone);
@@ -5278,9 +5489,9 @@ private:
             vv.push_back(menu::voce(testi::t(L"Impostazioni di FluidWin…", L"FluidWin settings…"), 1));
             // (con la barra di Windows nascosta l'icona nell'area di notifica non si vede: qui l'uscita si trova, #16)
             if (esci) vv.push_back(menu::voce(testi::t(L"Esci da FluidWin", L"Quit FluidWin"), 4));
-            const int s = (int)menu::mostra(vv, puntoMenu(pt), icone, lato == 0);
+            const int s = (int)mostraMenu(vv, puntoMenu(pt));
             if (sub) DestroyMenu(sub);
-            if (s == 1 && impostazioni) impostazioni(nullptr);
+            if (s == 1) { if (!apriImpostazioniDaFuori() && impostazioni) impostazioni(nullptr); }
             else if (s == 4 && esci) esci();
             else if (s == 2) mostraDesktop();
             else if (s == 3) ripristinaDesktop();
@@ -5305,7 +5516,7 @@ private:
             vv.push_back(menu::separatore());
             vv.push_back(menu::voce(testi::t(L"Nascondi dal dock", L"Hide from dock"), 3));
             SetForegroundWindow(icone);
-            const int s = (int)menu::mostra(vv, puntoMenu(pt), icone, lato == 0);
+            const int s = (int)mostraMenu(vv, puntoMenu(pt));
             if (s == 1) ShellExecuteW(nullptr, L"open", c ? L"shell:RecycleBinFolder" : cartellaDownload().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             if (s == 2) { SHEmptyRecycleBinW(icone, nullptr, 0); dirty = true; }   // (chiede conferma Windows)
             if (s == 3) nascondiApp(L"", v.avvio, v.nome);
@@ -5400,7 +5611,7 @@ private:
         for (HWND h : v.finestre) { DWORD p = 0; GetWindowThreadProcessId(h, &p); pidPrima.push_back(p); }
         auto stessa = [&](size_t k) { DWORD p = 0; return IsWindow(v.finestre[k]) && GetWindowThreadProcessId(v.finestre[k], &p) && p == pidPrima[k]; };
         // sopra il dock, centrato sull'icona (il punto e' quello del clic)
-        const int s = (int)menu::mostra(voci, puntoMenu(pt), icone, lato == 0);
+        const int s = (int)mostraMenu(voci, puntoMenu(pt));
         if (s >= 1000 && s - 1000 < (int)comandi.size()) {
             // come dalla barra di Windows; la finestra che ne nasce e' un lancio dell'app (rimbalzo, animazione d'apertura)
             segnaLancio(v);
