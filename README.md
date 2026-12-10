@@ -16,10 +16,25 @@ exactly to how it was.
   <img src="docs/gif/genio.gif" width="560" alt="A window minimizing into the dock and coming back out">
 </p>
 
-## What's next
+## What's new in 1.6.0
 
-- **1.6.0 will bring in the pull requests that @CJKaufman has sent**, such as the games launcher, the widgets tab and
-  the clipboard flyout, now that 1.5.0 has made the ground solid.
+Mostly fixes and polish, plus a games library and new looks for menus and previews.
+
+- **Games library** (PR #25 by @CJKaufman): a Games view that finds your games from Steam, Epic, GOG, Xbox, EA app,
+  Ubisoft and Battle.net, with their artwork. Turn on its dock button in Settings > **Games**; it is off by default.
+- **Better full-screen game detection** (from PR #34 by @CJKaufman): Unreal, Unity, Source and other engine windows,
+  and the games in your library, are recognized, so the dock stays out of the way.
+- **The notch steps aside** (#57): when an app window sits under it, the notch shrinks to a thin line, so you can see
+  and click the browser tabs below. Rest the mouse on the top edge of the screen to open it.
+- **Liquid glass menus and previews:** new styles for the right-click menus (Droplet, Capsules, Island) and for the dock
+  window previews (Pedestal, Fan, List), in Settings > General.
+- **12-hour clock** (#60).
+- **Close background apps** from the control center: Close first, then Force quit if the app doesn't respond.
+- **Fixes:** an app that moved to a new folder after an update can be added to the dock again (#61), Latin text is no
+  longer reversed in Arabic, dragging a file out of the Downloads stack no longer freezes FluidWin, the clipboard
+  history no longer copies an item again when you reuse it, glass windows redraw after a graphics driver reset, and
+  many small fixes from a deep code review.
+- **Turkish:** two strings polished and the Turkish README updated (PR #52 by @bugycugy).
 
 ## What it does
 
@@ -366,6 +381,10 @@ The source code is public, so anyone can inspect how FluidWin works and judge th
 
 It's all here, in C++. To build it you need [MSYS2](https://www.msys2.org) with `mingw-w64-ucrt-x86_64-gcc`, then
 run `compila.ps1`.
+
+## Translations
+
+Thanks to the people who translated FluidWin: Turkish by @bugycugy, Arabic by @ahmdmusa.
 
 ## License
 
