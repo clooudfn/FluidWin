@@ -5343,9 +5343,11 @@ static void unFotogramma() {
     // genio non aveva aspettato): quel fotogramma si salta, senza disegnare ne' presentare, e si aspetta solo il vblank,
     // dopo il quale l'istante e' quello nuovo. Prima si disegnava due volte lo stesso istante (P8 dell'audit, il genio
     // esitava); la prima correzione aspettava la composizione e poi disegnava e presentava, e il Present(1) poteva
-    // aspettare ancora: passi da 12 ms sul portatile a 165 Hz dell'amico. (Idea della prova sul suo PC)
+    // aspettare ancora: passi da 12 ms sul portatile a 165 Hz dell'amico. (Idea della prova sul suo PC.) Solo con
+    // animazioni di finestre: col solo dock il salto costava un fotogramma su cinque (portatile a 165 Hz: 132 fps invece
+    // di 165, prova 3 dell'amico), e li' un istante ripetuto non si vede (il dock segue il mouse, non una curva nel tempo)
     static double ultimoT = -1;
-    if (!lento && t <= ultimoT + 0.0005) { aspettaComposizione(); return; }
+    if (!lento && animazioni && t <= ultimoT + 0.0005) { aspettaComposizione(); return; }
     ultimoT = t;
     if (animazioni) passo(t);
     // il ritmo lo da' una sola attesa del vblank per fotogramma: lo schermo lento (gia' fatta), il genio se e' a
