@@ -15,6 +15,7 @@
 #include <dxgi1_2.h>
 #include <dxgi1_3.h>   // IDXGIDevice3::Trim (vedi alleggerisci)
 #include <dcomp.h>
+#include "ritmo.h"   // (ritmo dello schermo della ricerca)
 #include <d3dcompiler.h>
 #include <algorithm>
 #include <cmath>
@@ -390,12 +391,22 @@ private:
             ctx->PSSetShaderResources(0, 1, &vista);
             ctx->PSSetSamplers(0, 1, &camp);
             ctx->Draw(3, 0);
-            // finita l'onda il bagliore si muove piano: basta un fotogramma ogni ~16 ms anche sugli schermi veloci
-            int intervallo = 1;
-            if (x >= 1 && fine < 0) {
-                DWM_TIMING_INFO ti{}; ti.cbSize = sizeof(ti);
-                if (SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &ti)) && ti.rateRefresh.uiDenominator)
-                    intervallo = std::clamp((int)std::lround((double)ti.rateRefresh.uiNumerator / ti.rateRefresh.uiDenominator / 60.0), 1, 4);
+            // Al ritmo dello schermo della ricerca, non del principale (audit sul doppio schermo, P4): su uno schermo
+            // piu' lento dell'orologio di DWM (75 Hz col principale a 165 Hz) si aspetta il suo vblank e si presenta
+            // senza intervallo. Finita l'onda il bagliore si muove piano: basta un fotogramma ogni ~16 ms anche sugli
+            // schermi veloci
+            const HMONITOR schermo = MonitorFromRect(&zona, MONITOR_DEFAULTTONEAREST);
+            const bool calma = x >= 1 && fine < 0;
+            double perSchermo = 0;
+            UINT intervallo = 1;
+            if (ritmo::piuLento(schermo, &perSchermo)) {
+                const int n = calma ? std::clamp((int)std::lround(1.0 / perSchermo / 60.0), 1, 4) : 1;
+                bool atteso = true;
+                for (int i = 0; i < n && atteso; i++) atteso = ritmo::aspettaVBlank(schermo);
+                if (atteso) intervallo = 0;
+            } else if (calma) {
+                const double pd = ritmo::periodoDwm();
+                if (pd > 0) intervallo = (UINT)std::clamp((int)std::lround(1.0 / pd / 60.0), 1, 4);
             }
             const HRESULT hr = sc->Present(intervallo, 0);
             if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) { rilascia(); continue; }   // si ricrea al prossimo giro

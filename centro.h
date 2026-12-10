@@ -39,6 +39,11 @@ inline auto Motore::creaPannello(HINSTANCE inst) -> bool {
                                WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
     vetroPannello = creaVetro(inst);
     BOOL niente = TRUE; DwmSetWindowAttribute(pannello, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
+    return superficiePannello();
+}
+
+// swap chain, DirectComposition e bersaglio Direct2D del centro sulla device del dock (all'avvio e cambiando scheda)
+inline auto Motore::superficiePannello() -> bool {
     // ogni passo puo' fallire: false (niente centro), mai un puntatore nullo usato dopo (audit FW-AUDIT-004)
     IDXGIDevice* dd = nullptr; IDXGIAdapter* ad = nullptr; IDXGIFactory2* fab = nullptr;
     HRESULT hr = dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dd);

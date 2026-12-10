@@ -17,6 +17,7 @@ inline void (*passoDialogo)() = nullptr;
 // in coda. Revisione di release 1.6.0
 static void cicloDialogo(const bool& finito) {
     MSG msg{};
+    struct Conta { Conta() { dialoghiAperti++; } ~Conta() { dialoghiAperti--; } } conta;
     while (!finito) {
         if (animazioniDialogo && passoDialogo && animazioniDialogo() && !PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE)) {
             passoDialogo();
@@ -168,6 +169,13 @@ inline auto Motore::creaLauncher(HINSTANCE inst) -> bool {
                                WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
     vetroLauncher = creaVetro(inst);
     BOOL niente = TRUE; DwmSetWindowAttribute(launcher, DWMWA_TRANSITIONS_FORCEDISABLED, &niente, sizeof(niente));
+    if (!superficieLauncher()) return false;
+    DragAcceptFiles(launcher, TRUE);
+    return true;
+}
+
+// swap chain, DirectComposition e bersaglio Direct2D del launcher sulla device del dock (all'avvio e cambiando scheda)
+inline auto Motore::superficieLauncher() -> bool {
     // ogni passo puo' fallire: false (niente launcher), mai un puntatore nullo usato dopo (audit FW-AUDIT-004)
     IDXGIDevice* dd = nullptr; IDXGIAdapter* ad = nullptr; IDXGIFactory2* fab = nullptr;
     HRESULT hr = dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dd);
@@ -193,7 +201,6 @@ inline auto Motore::creaLauncher(HINSTANCE inst) -> bool {
     D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
                                                          D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
     dc->CreateBitmapFromDxgiSurface(sup, &bp, &bersaglioL); sup->Release();
-    if (bersaglioL) DragAcceptFiles(launcher, TRUE);
     return bersaglioL != nullptr;
 }
 

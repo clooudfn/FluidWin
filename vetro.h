@@ -14,6 +14,7 @@
 #include <cmath>
 #include <algorithm>
 #include "raggio.h"
+#include "ritmo.h"   // (battito al ritmo dello schermo di ogni finestra)
 #include "fabbriche.h"
 #include "testi.h"   // lingua dell'interfaccia (per tutte le finestre di vetro)
 
@@ -269,7 +270,7 @@ public:
     void iscrivi(HWND h, UINT id) {
         EnterCriticalSection(&cs);
         bool c = false; for (auto& x : el) if (x.h == h && x.id == id) c = true;
-        if (!c) el.push_back({h, id, 0});
+        if (!c) el.push_back({h, id, 0, 0});
         LeaveCriticalSection(&cs);
         SetEvent(sveglia);
     }
@@ -285,7 +286,7 @@ public:
     }
 
 private:
-    struct Iscritto { HWND h; UINT id; LONG inViaggio; };
+    struct Iscritto { HWND h; UINT id; LONG inViaggio; double quando = 0; };   // quando: prossimo fotogramma (secondi QPC)
     std::vector<Iscritto> el;
     CRITICAL_SECTION cs{};
     HANDLE sveglia = nullptr, timer = nullptr;
@@ -300,23 +301,36 @@ private:
     static DWORD WINAPI giro(LPVOID p) {
         Battito* b = (Battito*)p;
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+        LARGE_INTEGER fq; QueryPerformanceFrequency(&fq);
+        const auto adesso = [&] { LARGE_INTEGER c; QueryPerformanceCounter(&c); return (double)c.QuadPart / (double)fq.QuadPart; };
         for (;;) {
+            // Ogni finestra al ritmo del suo schermo (frequenza letta ogni volta: puo' cambiare, e la finestra puo'
+            // passare a un altro schermo). Prima tutte al ritmo dello schermo principale: col notch o un pannello su
+            // un secondo schermo a 75 Hz e il principale a 165 Hz, 165 fotogrammi al secondo di cui piu' di meta'
+            // persi (audit sul doppio schermo, P5)
+            const double pDwm = ritmo::periodoDwm();
+            const double t = adesso();
+            double prossimo = t + 0.1;
             EnterCriticalSection(&b->cs);
             const bool vuoto = b->el.empty();
             for (size_t i = 0; i < b->el.size();) {
                 Iscritto& x = b->el[i];
                 if (!IsWindow(x.h)) { b->el.erase(b->el.begin() + i); continue; }
-                if (!x.inViaggio && PostMessageW(x.h, b->msg, x.id, 0)) x.inViaggio = 1;
+                double per = ritmo::periodo(MonitorFromWindow(x.h, MONITOR_DEFAULTTONEAREST));
+                if (per <= 0) per = pDwm > 0 ? pDwm : 1.0 / 60;
+                per = std::clamp(per, 1.0 / 500, 1.0 / 24);
+                if (t >= x.quando - 0.0005) {
+                    if (!x.inViaggio && PostMessageW(x.h, b->msg, x.id, 0)) x.inViaggio = 1;
+                    // passo regolare; se si e' rimasti indietro (thread fermo, schermo cambiato) si riparte da adesso
+                    x.quando = (t - x.quando < per) ? x.quando + per : t + per;
+                }
+                prossimo = std::min(prossimo, x.quando);
                 i++;
             }
             LeaveCriticalSection(&b->cs);
             if (vuoto) { WaitForSingleObject(b->sveglia, INFINITE); continue; }
-            // un fotogramma dello schermo (frequenza letta ogni volta: puo' cambiare)
-            double periodo = 1.0 / 60;
-            DWM_TIMING_INFO ti{}; ti.cbSize = sizeof(ti);
-            if (SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &ti)) && ti.rateRefresh.uiNumerator && ti.rateRefresh.uiDenominator)
-                periodo = std::clamp((double)ti.rateRefresh.uiDenominator / ti.rateRefresh.uiNumerator, 1.0 / 360, 1.0 / 30);
-            LARGE_INTEGER dt; dt.QuadPart = -(LONGLONG)(periodo * 1e7);   // unita' da 100 ns, negativo = relativo
+            const double attesa = std::clamp(prossimo - adesso(), 0.0005, 1.0 / 24);
+            LARGE_INTEGER dt; dt.QuadPart = -(LONGLONG)(attesa * 1e7);   // unita' da 100 ns, negativo = relativo
             if (b->timer && SetWaitableTimer(b->timer, &dt, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(b->timer, 100);
             else Sleep(8);
         }

@@ -457,7 +457,7 @@ public:
             ctx->OMSetRenderTargets(0, nullptr, nullptr);
             if (rtv) { rtv->Release(); rtv = nullptr; }
             ctx->Flush();
-            if (SUCCEEDED(sc->ResizeBuffers(0, (UINT)w, (UINT)hh, DXGI_FORMAT_UNKNOWN, 0))) { W = w; H = hh; ridotta = false; }
+            if (SUCCEEDED(sc->ResizeBuffers(0, (UINT)w, (UINT)hh, DXGI_FORMAT_UNKNOWN, 0))) { W = w; H = hh; ridotta = false; tuttoSporco = true; }
         }
         // la vista si rifa' anche a misura invariata se manca (prima, fallita una volta, il genio restava senza
         // superficie per sempre a quella risoluzione, R20261121-003154-S6)
@@ -471,6 +471,7 @@ public:
     // la GPU e' stata persa (driver aggiornato o riavviato, errore della scheda video): niente si disegna piu' finche'
     // il motore non si ricrea da capo (FluidWin si riavvia da solo)
     bool perso = false;
+    UINT intervallo = 1;   // Present: 1 = aspetta il vblank di DWM; 0 quando il ritmo lo da' gia' uno schermo piu' lento (ritmo.h)
     void controllaPresent(HRESULT hr) { if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) perso = true; }
     bool gpuPersa() { if (!perso && dev && dev->GetDeviceRemovedReason() != S_OK) perso = true; return perso; }
 
@@ -496,6 +497,9 @@ public:
         ctx->OMSetBlendState(blend, bf, 0xFFFFFFFF);
         if (!logoProvato) { logoProvato = true; creaLogo(); }   // (una volta; se non riesce la tavola resta senza logo)
         ctx->PSSetShaderResources(1, 1, &logoMaschera.srv);
+        // zona disegnata in questo fotogramma (coordinate schermo), per i rettangoli sporchi del Present (vedi sotto)
+        float bx0 = 1e30f, by0 = 1e30f, bx1 = -1e30f, by1 = -1e30f;
+        const auto conta = [&](const Vertice& v) { bx0 = std::min(bx0, v.x); by0 = std::min(by0, v.y); bx1 = std::max(bx1, v.x); by1 = std::max(by1, v.y); };
         for (const Elemento& e : el) {
             if (!e.img || !e.img->srv || e.alfa <= 0.0) continue;
             D3D11_MAPPED_SUBRESOURCE m;
@@ -519,6 +523,7 @@ public:
             ctx->PSSetShaderResources(0, 1, &e.img->srv);
             if (e.maglia) {
                 if (e.colonne * 2 > RIGHE * 2) continue;   // il buffer dei vertici ha posto per RIGHE * 2 vertici per striscia
+                for (int k = 0; k < e.righe * e.colonne; k++) conta(e.maglia[k]);
                 // una striscia di triangoli per ogni coppia di righe della griglia
                 for (int r = 0; r + 1 < e.righe; r++) {
                     if (FAILED(ctx->Map(vbuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) break;
@@ -529,12 +534,33 @@ public:
                 }
                 continue;
             }
+            static Vertice v[RIGHE * 2];   // (la memoria mappata non si rilegge: si prepara qui, si conta, si copia)
+            griglia(e, v);
+            for (const Vertice& x : v) conta(x);
             if (FAILED(ctx->Map(vbuf, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) continue;
-            griglia(e, (Vertice*)m.pData);
+            memcpy(m.pData, v, sizeof(v));
             ctx->Unmap(vbuf, 0);
             ctx->Draw(RIGHE * 2, 0);
         }
-        controllaPresent(sc->Present(1, 0));
+        // Rettangoli sporchi (audit sul doppio schermo, P2): la superficie e' grande quanto tutti gli schermi insieme,
+        // e senza indicazioni DWM ricomponeva ogni schermo a ogni fotogramma, anche quelli dove non si muove niente (e
+        // con due schede video copiava la superficie intera dall'una all'altra). Il contenuto resta intero e corretto
+        // (si pulisce e si ridisegna tutto): si dice solo cosa e' cambiato, cioe' la zona di adesso piu' quella del
+        // fotogramma prima (dove c'era qualcosa che ora non c'e'). Dopo un ResizeBuffers si presenta tutto
+        RECT ora{};
+        if (bx1 >= bx0) ora = {(LONG)std::floor(bx0) - origine.x - 2, (LONG)std::floor(by0) - origine.y - 2,
+                               (LONG)std::ceil(bx1) - origine.x + 2, (LONG)std::ceil(by1) - origine.y + 2};
+        RECT sporco{}; UnionRect(&sporco, &ora, &zonaPrima);
+        const RECT tutta{0, 0, W, H};
+        IntersectRect(&sporco, &sporco, &tutta);
+        zonaPrima = ora;
+        DXGI_PRESENT_PARAMETERS pp{};
+        if (!tuttoSporco) {
+            if (IsRectEmpty(&sporco)) sporco = {0, 0, 1, 1};   // (niente cambiato: un pixel trasparente com'era)
+            pp.DirtyRectsCount = 1; pp.pDirtyRects = &sporco;
+        }
+        tuttoSporco = false;
+        controllaPresent(sc->Present1(intervallo, 0, &pp));
     }
 
     // GPU e contesto del genio (le immagini vive della gelatina arrivano qui, senza passare dal processore)
@@ -574,11 +600,14 @@ public:
         const float zero[4] = {0, 0, 0, 0};
         ctx->OMSetRenderTargets(1, &rtv, nullptr);
         ctx->ClearRenderTargetView(rtv, zero);
-        controllaPresent(sc->Present(1, 0));
+        zonaPrima = RECT{}; tuttoSporco = true;   // (presentato per intero: il prossimo fotogramma riparte da zero)
+        controllaPresent(sc->Present(intervallo, 0));
     }
 
 private:
     bool ridotta = false;
+    RECT zonaPrima{};          // zona disegnata nel fotogramma prima (coordinate della superficie)
+    bool tuttoSporco = true;   // il prossimo Present e' per intero (superficie nuova o ridimensionata)
     Immagine logoMaschera;      // logo di FluidWin per la tavola della gelatina (bianco su trasparente, con mipmap)
     bool logoProvato = false;
 
@@ -662,7 +691,7 @@ private:
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
         if (rtv) { rtv->Release(); rtv = nullptr; }
         ctx->Flush();
-        if (SUCCEEDED(sc->ResizeBuffers(0, 64, 64, DXGI_FORMAT_UNKNOWN, 0))) ridotta = true;
+        if (SUCCEEDED(sc->ResizeBuffers(0, 64, 64, DXGI_FORMAT_UNKNOWN, 0))) { ridotta = true; tuttoSporco = true; }
         else ripristinaSuperficie();
     }
 
@@ -675,7 +704,7 @@ private:
         const HRESULT hr = sc->ResizeBuffers(0, (UINT)W, (UINT)H, DXGI_FORMAT_UNKNOWN, 0);
         controllaPresent(hr);
         if (FAILED(hr)) return false;
-        ridotta = false;
+        ridotta = false; tuttoSporco = true;
         ID3D11Texture2D* bb = nullptr;
         if (SUCCEEDED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb)) && bb) {
             if (FAILED(dev->CreateRenderTargetView(bb, nullptr, &rtv))) rtv = nullptr;
