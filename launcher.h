@@ -6,6 +6,35 @@ namespace dock {
 
 // ---- launcher: tutte le app, con la ricerca (tasto Win o icona "App" del dock) ----
 
+// animazioni di FluidWin mentre un dialogo dei giochi e' aperto (le mette fluidwin.cpp, come per i menu)
+inline bool (*animazioniDialogo)() = nullptr;
+inline void (*passoDialogo)() = nullptr;
+
+// Ciclo dei messaggi dei dialoghi dei giochi (Rinomina, chiave API, Proprieta', icona online). Prima era un GetMessage
+// semplice: (1) mentre il dialogo era aperto nessun fotogramma, quindi un'app che si apriva o si riduceva restava
+// trasparente o col genio fermo fino alla chiusura; (2) GetMessage > 0 usciva su WM_QUIT prima del controllo, e "Esci"
+// col dialogo aperto chiudeva il dialogo ma non FluidWin. Ora come i menu: fotogrammi quando servono, WM_QUIT rimesso
+// in coda. Revisione di release 1.6.0
+static void cicloDialogo(const bool& finito) {
+    MSG msg{};
+    while (!finito) {
+        if (animazioniDialogo && passoDialogo && animazioniDialogo() && !PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE)) {
+            passoDialogo();
+            continue;
+        }
+        if (!PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 25, QS_ALLINPUT);
+            continue;
+        }
+        if (msg.message == WM_QUIT) {
+            PostQuitMessage((int)msg.wParam);
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
 inline DWORD WINAPI Motore::threadIcone(LPVOID p) {
     Motore* m = (Motore*)p;
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -2465,6 +2494,35 @@ inline auto Motore::alternaPreferitoGioco(const AppL& a) -> void {
     lDirty = true;
 }
 
+// Cartella del gioco per riconoscerne i processi ("in esecuzione", "Chiudi"): ogni exe sotto di essa e' del gioco.
+// Vuota (si confronta solo l'exe) per i giochi aggiunti a mano, la cui cartella e' quella dell'exe e puo' contenere
+// altro (D:\Giochi\gioco.exe: "Chiudi" chiudeva tutti i giochi di D:\Giochi), e per le cartelle di sistema o troppo in
+// alto (explorer.exe trascinato nei giochi: cartella C:\Windows, e "Chiudi" mandava WM_CLOSE al desktop). Revisione di
+// release 1.6.0
+static inline std::wstring prefissoCartellaGioco(const std::wstring& cartella, bool manuale) {
+    if (manuale || cartella.empty()) return L"";
+    std::wstring p = minuscolo(normalizzaPercorso(cartella));
+    if (p.empty()) return L"";
+    if (p.back() != L'\\') p.push_back(L'\\');
+    if (p.size() <= 3) return L"";   // radice di un disco
+    const auto vieta = [&](REFKNOWNFOLDERID id, bool ancheDentro) {
+        PWSTR k = nullptr;
+        bool si = false;
+        if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &k)) && k) {
+            std::wstring c = minuscolo(normalizzaPercorso(k));
+            if (!c.empty() && c.back() != L'\\') c.push_back(L'\\');
+            si = p == c || (ancheDentro && p.compare(0, c.size(), c) == 0);
+        }
+        CoTaskMemFree(k);
+        return si;
+    };
+    if (vieta(FOLDERID_Windows, true) || vieta(FOLDERID_ProgramFiles, false) || vieta(FOLDERID_ProgramFilesX86, false) ||
+        vieta(FOLDERID_ProgramData, false) || vieta(FOLDERID_Profile, false) || vieta(FOLDERID_LocalAppData, false) ||
+        vieta(FOLDERID_RoamingAppData, false))
+        return L"";
+    return p;
+}
+
 inline auto Motore::aggiornaGiochiInEsecuzione() -> void {
     if (tuttiGiochi.empty()) return;
     const auto processi = elencaProcessiAttivi();
@@ -2474,11 +2532,7 @@ inline auto Motore::aggiornaGiochiInEsecuzione() -> void {
         const bool isExe = finisceCon(g.avvio, L".exe");
         const std::wstring avvMin = isExe ? minuscolo(normalizzaPercorso(g.avvio)) : L"";
         const bool checkExe = isExe && !avvMin.empty() && !finisceCon(avvMin, L"\\riotclientservices.exe");
-        std::wstring prefCart;
-        if (!g.cartella.empty()) {
-            prefCart = minuscolo(normalizzaPercorso(g.cartella));
-            if (!prefCart.empty() && prefCart.back() != L'\\') prefCart.push_back(L'\\');
-        }
+        const std::wstring prefCart = prefissoCartellaGioco(g.cartella, g.manuale);
         for (const auto& [pid, pExe] : processi) {
             if (checkExe && pExe == avvMin) { trovato = pid; break; }
             if (!prefCart.empty() && pExe.size() > prefCart.size() && pExe.compare(0, prefCart.size(), prefCart) == 0) {
@@ -2500,11 +2554,7 @@ inline auto Motore::chiudiGiocoInEsecuzione(const AppL& a, bool forza) -> void {
     const bool isExe = finisceCon(a.avvio, L".exe");
     const std::wstring avvMin = isExe ? minuscolo(normalizzaPercorso(a.avvio)) : L"";
     const bool checkExe = isExe && !avvMin.empty() && !finisceCon(avvMin, L"\\riotclientservices.exe");
-    std::wstring prefCart;
-    if (!a.cartella.empty()) {
-        prefCart = minuscolo(normalizzaPercorso(a.cartella));
-        if (!prefCart.empty() && prefCart.back() != L'\\') prefCart.push_back(L'\\');
-    }
+    const std::wstring prefCart = prefissoCartellaGioco(a.cartella, a.manuale);
     for (const auto& [pid, pExe] : processi) {
         if ((checkExe && pExe == avvMin) ||
             (!prefCart.empty() && pExe.size() > prefCart.size() && pExe.compare(0, prefCart.size(), prefCart) == 0)) {
@@ -2654,7 +2704,17 @@ static bool collegamentoMorto(const std::wstring& lnk) {
             wchar_t esp[MAX_PATH] = L"";
             const DWORD k = ExpandEnvironmentStringsW(dest, esp, MAX_PATH);
             const wchar_t* p = (k && k <= MAX_PATH) ? esp : dest;
-            morto = GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES && GetLastError() != ERROR_ACCESS_DENIED;
+            // morto solo se il file manca davvero: non su un percorso di rete, e su un'unita' che c'e' (una chiavetta
+            // scollegata o un server spento non sono un'app disinstallata: il collegamento resta, Codex
+            // R20261210-160357-S1). Gli altri errori (non pronta, accesso negato...) non contano
+            const bool rete = p[0] == L'\\' && p[1] == L'\\';
+            wchar_t radice[MAX_PATH] = L"";
+            wcsncpy(radice, p, MAX_PATH - 1);
+            const bool unita = !rete && PathStripToRootW(radice) && GetFileAttributesW(radice) != INVALID_FILE_ATTRIBUTES;
+            if (unita && GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) {
+                const DWORD e = GetLastError();
+                morto = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+            }
         }
     }
     if (pf) pf->Release();
@@ -3308,15 +3368,7 @@ inline auto Motore::dialogoTestoVetro(const std::wstring& titolo, const std::wst
         SetTimer(dlg.v.fin, 2, 16, nullptr);
         InvalidateRect(dlg.v.fin, nullptr, FALSE);
 
-        MSG msg{};
-        while (!dlg.finito && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-            if (msg.message == WM_QUIT) {
-                PostQuitMessage((int)msg.wParam);
-                break;
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+        cicloDialogo(dlg.finito);
 
         if (dlg.confermato) {
             out = DialogoTesto::trim(dlg.testo);
@@ -3934,15 +3986,7 @@ inline auto Motore::opzioniGioco(const AppL& a) -> void {
         SetTimer(dlg.v.fin, 2, 16, nullptr);
         InvalidateRect(dlg.v.fin, nullptr, FALSE);
 
-        MSG msg{};
-        while (!dlg.finito && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-            if (msg.message == WM_QUIT) {
-                PostQuitMessage((int)msg.wParam);
-                break;
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+        cicloDialogo(dlg.finito);
 
         if (dlg.confermato) {
             const std::wstring chiave = chiaveGioco(a);
@@ -4610,15 +4654,7 @@ inline auto Motore::scegliIconaOnline(const AppL& a) -> void {
         SetTimer(dlg.v.fin, 2, 16, nullptr);
         dlg.avviaRicerca();
 
-        MSG msg{};
-        while (!dlg.finito && GetMessageW(&msg, nullptr, 0, 0) > 0) {
-            if (msg.message == WM_QUIT) {
-                PostQuitMessage((int)msg.wParam);
-                break;
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+        cicloDialogo(dlg.finito);
 
         KillTimer(dlg.v.fin, 2);
         EnableWindow(launcher, TRUE);
@@ -5272,6 +5308,9 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         case WM_DROPFILES: {
             HDROP hd = (HDROP)w;
+            // con i giochi spenti (di serie) un .exe trascinato sul launcher non diventa un gioco: prima passava alla
+            // vista Giochi, che senza il suo pulsante nel dock non si ritrova (revisione di release 1.6.0)
+            if (!d->mostraGiochi) { DragFinish(hd); return 0; }
             const UINT n = DragQueryFileW(hd, 0xFFFFFFFF, nullptr, 0);
             bool aggiunto = false;
             for (UINT i = 0; i < n; i++) {

@@ -324,8 +324,10 @@ private:
             BYTE a = 255; DWORD f = 0;
             if (GetLayeredWindowAttributes(h, nullptr, &a, &f) && (f & LWA_ALPHA) && a == 0) return TRUE;
         }
-        // (le app che FluidWin anima, FluidWin.Nascosta, sono trasparenti anche loro: la finestra vera e' gia' grande
-        // mentre la sua foto si ingrandisce, e il notch saliva a meta' animazione. Contano solo a animazione finita)
+        // le app che FluidWin anima (FluidWin.Nascosta, con alfa 1 e non 0: ALFA_INVISIBILE) non contano: la finestra
+        // vera e' gia' grande mentre la sua foto si ingrandisce, e il notch saliva a meta' animazione. Contano solo a
+        // animazione finita (prima c'era solo questo commento, senza il controllo: Codex R20261210-160357-S2)
+        if (GetPropW(h, L"FluidWin.Nascosta")) return TRUE;
         BOOL nascosta = FALSE;
         if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &nascosta, sizeof(nascosta))) && nascosta) return TRUE;
         c->coperta = true;

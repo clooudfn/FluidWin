@@ -1090,6 +1090,7 @@ public:
     bool apriImpostazioniDaFuori();
     // per le prove (solo con --log, #61): aggiunge al dock come "Aggiungi al dock"
     void provaAggiungi(const std::wstring& nome, const std::wstring& exe) { aggiungiAlDock(nome, exe, L"", exe); }
+    void provaDialogo() { impostaChiaveSteamGridDB(); }   // prova di cicloDialogo (WM_APP+84, solo con --log)
     // per le prove (solo con --log): nome, exe, finestre e rettangolo a schermo di ogni icona
     void scriviIcone() {
         if (!registro) return;

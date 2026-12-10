@@ -16,11 +16,6 @@ hâline döner.
   <img src="gif/genio.gif" width="560" alt="Dock'a küçülen ve oradan geri çıkan bir pencere">
 </p>
 
-## Sırada ne var
-
-- **1.6.0, @CJKaufman'ın gönderdiği pull request'leri getirecek**: oyun başlatıcısı, widget sekmesi ve pano açılır
-  penceresi gibi. 1.5.0 zemini sağlamlaştırdığı için artık sıra onlarda.
-
 ## Neler yapıyor
 
 ### Dock

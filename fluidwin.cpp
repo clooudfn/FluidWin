@@ -4764,6 +4764,9 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
                 gDock.provaAggiungi(L"ProvaArke", s);
             }
             return 0;
+        case WM_APP + 84:   // prova di cicloDialogo: apre il dialogo della chiave SteamGridDB (animazioni ed "Esci" col dialogo aperto)
+            if (gLog) gDock.provaDialogo();
+            return 0;
         case WM_APP + 82:   // prova del render target perso (G-02): w = 1 il prossimo EndDraw delle finestre di vetro fallisce
             if (gLog) {
                 if (w == 1) vetro::provaPerdita() = true;
@@ -5538,6 +5541,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // i menu e la panoramica hanno un loro ciclo dei messaggi: mentre sono aperti fanno avanzare loro le animazioni
     menu::animazioniInCorso = daDisegnare;
     menu::passoAnimazioni = unFotogramma;
+    dock::animazioniDialogo = daDisegnare;   // (dialoghi dei giochi: stesso schema)
+    dock::passoDialogo = unFotogramma;
     if (gLog) menu::registro = [](const char* s) { logf("%s", s); };
     menu::fasciaDock = [](HMONITOR m) { return gDockOk ? gDock.fasciaSu(m) : RECT{}; };   // (i menu lunghi restano fuori dal dock, su ogni lato)
 
