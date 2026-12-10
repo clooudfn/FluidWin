@@ -5303,8 +5303,22 @@ static void aspettaComposizione() {
 
 // Lo schermo dove si anima adesso: la finestra della prima animazione, altrimenti il dock, altrimenti il mouse (gelatina)
 static HMONITOR monitorDelRitmo() {
-    // (tutto il percorso: col genio 'attuale' non si aggiorna e al ripristino restava vuoto, quindi il principale)
-    if (!gAnim.empty()) { RECT u{}; UnionRect(&u, &gAnim.front().da, &gAnim.front().a); return MonitorFromRect(&u, MONITOR_DEFAULTTONEAREST); }
+    // (col genio 'attuale' non si aggiorna e al ripristino restava vuoto: si guardano partenza e arrivo)
+    if (!gAnim.empty()) {
+        const Anim& a = gAnim.front();
+        const HMONITOR md = MonitorFromRect(&a.da, MONITOR_DEFAULTTONEAREST), ma = MonitorFromRect(&a.a, MONITOR_DEFAULTTONEAREST);
+        if (md == ma) return md;
+        if (a.tipo == Tipo::Riduci || a.tipo == Tipo::Ripristina) {
+            // Genio fra due schermi (finestra sul portatile, dock sul Philips): il ritmo e' quello dello schermo dove il
+            // genio sta in quel momento. Prima l'unione dei due rettangoli dava spesso lo schermo lento, e il genio sul
+            // portatile a 165 Hz faceva passi da 13 ms (prova sul PC dell'amico). La finestra e' il rettangolo piu'
+            // grande (l'altro e' l'icona del dock); pGenio va da 0 (finestra) a 1 (icona)
+            const auto area = [](const RECT& r) { return (double)(r.right - r.left) * (r.bottom - r.top); };
+            const bool daFinestra = area(a.da) >= area(a.a);
+            return (a.pGenio > 0.75) == daFinestra ? ma : md;
+        }
+        RECT u{}; UnionRect(&u, &a.da, &a.a); return MonitorFromRect(&u, MONITOR_DEFAULTTONEAREST);
+    }
     if (gDockOk && gDock.serveFotogramma() && gDock.monitorAttuale()) return gDock.monitorAttuale();
     POINT p{}; GetCursorPos(&p);
     return MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
@@ -5325,11 +5339,14 @@ static void unFotogramma() {
     gGenio.intervallo = lento ? 0 : 1;
     // istante del fotogramma: con lo schermo lento il suo prossimo vblank (appena passato quello atteso)
     double t = lento ? ora() + perLento : tempoProssimoFotogramma();
-    // (P8 dell'audit, lo stesso istante disegnato due volte all'inizio del ripristino, resta com'era nella 1.6.0: la
-    // guardia che aspettava una composizione quando l'istante non avanzava scattava decine di volte al secondo e, col
-    // Present(1) che poi aspettava ancora, e' la causa probabile dei passi da 12 ms di genio e crescita (invece di 6) sul
-    // portatile a 165 Hz dell'amico; farlo avanzare senza aspettare portava i fotogrammi fino a tre periodi avanti. Un doppio
-    // ogni tanto costa meno)
+    // Lo stesso istante di quello appena disegnato (il ciclo e' tornato qui prima del vblank, perche' il Present(1) del
+    // genio non aveva aspettato): quel fotogramma si salta, senza disegnare ne' presentare, e si aspetta solo il vblank,
+    // dopo il quale l'istante e' quello nuovo. Prima si disegnava due volte lo stesso istante (P8 dell'audit, il genio
+    // esitava); la prima correzione aspettava la composizione e poi disegnava e presentava, e il Present(1) poteva
+    // aspettare ancora: passi da 12 ms sul portatile a 165 Hz dell'amico. (Idea della prova sul suo PC)
+    static double ultimoT = -1;
+    if (!lento && t <= ultimoT + 0.0005) { aspettaComposizione(); return; }
+    ultimoT = t;
     if (animazioni) passo(t);
     // il ritmo lo da' una sola attesa del vblank per fotogramma: lo schermo lento (gia' fatta), il genio se e' a
     // schermo, altrimenti il dock, altrimenti DwmFlush
