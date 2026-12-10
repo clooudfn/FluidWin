@@ -668,7 +668,7 @@ public:
         if (registro) {
             LUID l{}; gpu::schedaDi(g.dev, l);
             char b[160]; snprintf(b, sizeof(b), "grafica del dock sulla scheda %08lx:%08lx%s: %s in %.1f ms", (unsigned long)l.HighPart, (unsigned long)l.LowPart,
-                                  provaGpu ? " (prova)" : "", ok ? "ricreata" : "NON riuscita, si riavvia", (ritmo::adesso() - t0) * 1000);
+                                  provaGpu == 1 ? " (prova)" : "", ok ? "ricreata" : "NON riuscita, si riavvia", (ritmo::adesso() - t0) * 1000);
             scrivi(b);
         }
         if (!ok) perso = true;
@@ -1637,7 +1637,7 @@ private:
     ID2D1StrokeStyle* tratto = nullptr;   // estremi arrotondati, per i simboli
     gpu::Condivisa gpuDock{};             // device del dock: sulla scheda che pilota il suo schermo (gpu::per)
 public:
-    int provaGpu = 0;   // (solo prove, --prova-gpu con --log: device separata sugli schermi non principali anche con una scheda sola)
+    int provaGpu = 0;   // 0 device condivisa; 1 --prova-gpu con --log; 2 --gpu-per-schermo (vedi gpuPerSchermo)
 private:
 
     // tema chiaro/scuro: dal registro al massimo 4 volte al secondo (prima lo si leggeva a ogni fotogramma)
@@ -1696,12 +1696,18 @@ private:
         return v;
     }
 
-    // device per lo schermo m: quella della scheda che lo pilota (gpu::per); se non si sa, quella condivisa
+    // Device per lo schermo m. Di serie quella condivisa (scheda predefinita): misurato sul portatile Intel + NVIDIA
+    // senza MUX dell'audit, il dock disegnato sulla NVIDIA per il monitor esterno andava a 26 fotogrammi al secondo su
+    // 75 e rallentava tutto il ciclo (anche le animazioni sul portatile), come la 1.6.0 con la NVIDIA forzata: li' DWM
+    // compone sulla Intel, e la copia dalla NVIDIA costa piu' di quella che si voleva evitare. Con --gpu-per-schermo
+    // (provaGpu 2) la scheda che pilota lo schermo, per confrontare; con --prova-gpu e --log (1) una device separata
+    // sugli schermi non principali anche con una scheda sola
     gpu::Condivisa gpuPerSchermo(HMONITOR m) const {
+        if (!provaGpu) return gpu::condivisa();
         LUID l{};
         if (!ritmo::schedaDi(m, l)) return gpu::condivisa();
         MONITORINFO mi{}; mi.cbSize = sizeof(mi); GetMonitorInfoW(m, &mi);
-        const int variante = (provaGpu && !(mi.dwFlags & MONITORINFOF_PRIMARY)) ? 1 : 0;
+        const int variante = (provaGpu == 1 && !(mi.dwFlags & MONITORINFOF_PRIMARY)) ? 1 : 0;
         return gpu::per(l, variante);
     }
 

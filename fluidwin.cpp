@@ -5325,12 +5325,11 @@ static void unFotogramma() {
     gGenio.intervallo = lento ? 0 : 1;
     // istante del fotogramma: con lo schermo lento il suo prossimo vblank (appena passato quello atteso)
     double t = lento ? ora() + perLento : tempoProssimoFotogramma();
-    // Lo stesso istante due volte (il genio a schermo non aveva aspettato: il ciclo tornava qui nello stesso periodo del
-    // vblank): si aspetta la composizione e si passa al periodo dopo. Prima si disegnava due volte lo stesso fotogramma
-    // e l'animazione esitava all'inizio del ripristino (P8)
-    static double ultimoT = -1;
-    if (!lento && t <= ultimoT + 0.0005) { aspettaComposizione(); t = tempoProssimoFotogramma(); }
-    ultimoT = t;
+    // (P8 dell'audit, lo stesso istante disegnato due volte all'inizio del ripristino, resta com'era nella 1.6.0: la
+    // guardia che aspettava una composizione quando l'istante non avanzava scattava decine di volte al secondo e, col
+    // Present(1) che poi aspettava ancora, e' la causa probabile dei passi da 12 ms di genio e crescita (invece di 6) sul
+    // portatile a 165 Hz dell'amico; farlo avanzare senza aspettare portava i fotogrammi fino a tre periodi avanti. Un doppio
+    // ogni tanto costa meno)
     if (animazioni) passo(t);
     // il ritmo lo da' una sola attesa del vblank per fotogramma: lo schermo lento (gia' fatta), il genio se e' a
     // schermo, altrimenti il dock, altrimenti DwmFlush
@@ -5352,6 +5351,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     int argc; wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool riavviato = false, vuoleLog = false;
     bool provaGpu = false;
+    bool gpuSchermo = false;
     HANDLE prima = nullptr;   // il FluidWin di prima in un riavvio (--dopo): finche' vive il suo "pronto" non conta
     std::wstring versioneFinta;   // --versione-finta x.y.z (solo con --log): per provare l'avviso degli aggiornamenti
     for (int i = 1; argv && i < argc; i++) {
@@ -5374,6 +5374,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (!wcscmp(argv[i], L"--log")) vuoleLog = true;
         if (!wcscmp(argv[i], L"--versione-finta") && i + 1 < argc) versioneFinta = argv[i + 1];
         if (!wcscmp(argv[i], L"--prova-gpu")) provaGpu = true;   // (solo con --log: vedi dock::Motore::provaGpu)
+        if (!wcscmp(argv[i], L"--gpu-per-schermo")) gpuSchermo = true;   // (dock sulla scheda del suo schermo: vedi dock::Motore::gpuPerSchermo)
     }
     if (argv) LocalFree(argv);
 
@@ -5450,7 +5451,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     gDock.altriSchermi = impostazioni::valori().dockSchermi;   // (spento: il dock nasce sul principale)
     gDock.impostaGiochi(impostazioni::valori().dockGiochi);
     gDock.impostaLato(impostazioni::valori().dockLato);   // (prima di inizializza: il dock nasce gia' sul suo lato)
-    gDock.provaGpu = (gLog && provaGpu) ? 1 : 0;
+    gDock.provaGpu = (gLog && provaGpu) ? 1 : gpuSchermo ? 2 : 0;
     gDockOk = gDock.inizializza(inst);
     if (!gDockOk) { gDock.chiudi(); ripristinaBarra(); }
     else { mostraBarreWindows(false); gDock.controllaFinestre(); }
