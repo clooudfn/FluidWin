@@ -159,6 +159,22 @@ public:
         passoRiquadro();
     }
 
+    // Nexus (--nexus): apre la ricerca con una query gia' scritta, o la aggiorna
+    // se e' gia' aperta (WM_COPYDATA da nexus-os).
+    void apriConTesto(const std::wstring& iniziale) {
+        if (apertaOra) {
+            testo = iniziale.substr(0, 512);
+            cambiato();
+            prendiFuoco();
+            return;
+        }
+        apri();
+        if (apertaOra && !iniziale.empty()) {
+            testo = iniziale.substr(0, 512);
+            cambiato();
+        }
+    }
+
     void chiudi(bool restituisciFuoco = true) {
         if (!apertaOra) return;
         apertaOra = false; chiudendo = true; tAnim = adesso();
