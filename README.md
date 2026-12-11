@@ -16,6 +16,19 @@ exactly to how it was.
   <img src="docs/gif/genio.gif" width="560" alt="A window minimizing into the dock and coming back out">
 </p>
 
+## What's new in 1.6.1
+
+Fixes for two screens with different refresh rates and for low-power laptops.
+
+- **Two screens, smoother:** animations, the dock and the search wave now follow the refresh rate of the screen they
+  are on, so a 75 Hz monitor next to a 165 Hz laptop no longer stutters. A window minimizing from one screen to the
+  dock on the other keeps the pace of the screen it is crossing.
+- **Capsules and Island menus on small screens:** on laptops with a high scale the right-click menus fell back to the
+  Droplet look. Now they keep the style you picked, and join into one piece only if the expanded menu doesn't fit.
+- **Snappier menus:** the mouse no longer lags for up to a second while a glass menu opens.
+- **Lighter glass windows:** search, control center and settings no longer wait for the screen on every redraw.
+- **Newly installed apps** show up in search and in the app list without restarting FluidWin.
+
 ## What's new in 1.6.0
 
 Mostly fixes and polish, plus a games library and new looks for menus and previews.
