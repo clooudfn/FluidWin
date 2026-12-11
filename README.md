@@ -4,37 +4,21 @@
 
 # FluidWin
 
-**Windows, redesigned from scratch. By one person, for the love of it.**
+**Windows 11, made more fluid.**
 
-FluidWin is my small personal project. One day I wondered what Windows would feel like if it were softer, more
-alive and more pleasant to use. So I started redesigning it, one piece at a time.
+FluidWin is a free, open-source desktop layer that reimagines how you launch apps, manage windows, and interact with Windows 11. Quit it and your original taskbar comes back.
 
-It is an app that sits on top of Windows 11 and changes how it looks and feels. When you close it, Windows goes back
-exactly to how it was.
+**[↓ Download for Windows 11](../../releases/latest)**
+
+Portable · No admin rights · No changes to Windows system files
+
+[How to try it](#how-to-try-it) · [How to quit](#how-to-close-it) · [What's new in 1.6.0](#whats-new-in-160)
 
 <p align="center">
   <img src="docs/gif/genio.gif" width="560" alt="A window minimizing into the dock and coming back out">
 </p>
 
-## What's new in 1.6.0
-
-Mostly fixes and polish, plus a games library and new looks for menus and previews.
-
-- **Games library** (PR #25 by @CJKaufman): a Games view that finds your games from Steam, Epic, GOG, Xbox, EA app,
-  Ubisoft and Battle.net, with their artwork. Turn on its dock button in Settings > **Games**; it is off by default.
-- **Better full-screen game detection** (from PR #34 by @CJKaufman): Unreal, Unity, Source and other engine windows,
-  and the games in your library, are recognized, so the dock stays out of the way.
-- **The notch steps aside** (#57): when an app window sits under it, the notch shrinks to a thin line, so you can see
-  and click the browser tabs below. Rest the mouse on the top edge of the screen to open it.
-- **Liquid glass menus and previews:** new styles for the right-click menus (Droplet, Capsules, Island) and for the dock
-  window previews (Pedestal, Fan, List), in Settings > General.
-- **12-hour clock** (#60).
-- **Close background apps** from the control center: Close first, then Force quit if the app doesn't respond.
-- **Fixes:** an app that moved to a new folder after an update can be added to the dock again (#61), Latin text is no
-  longer reversed in Arabic, dragging a file out of the Downloads stack no longer freezes FluidWin, the clipboard
-  history no longer copies an item again when you reuse it, glass windows redraw after a graphics driver reset, and
-  many small fixes from a deep code review.
-- **Turkish:** two strings polished and the Turkish README updated (PR #52 by @bugycugy).
+**By one person, for the love of it.** I wanted Windows to feel softer, more alive, and more pleasant to use, so I started redesigning it one piece at a time.
 
 ## What it does
 
@@ -144,6 +128,26 @@ language (eight of them), the shape of the corners, how the dock glass looks, an
 </p>
 
 ...and a lot more.
+
+## What's new in 1.6.0
+
+Mostly fixes and polish, plus a games library and new looks for menus and previews.
+
+- **Games library** (PR #25 by @CJKaufman): a Games view that finds your games from Steam, Epic, GOG, Xbox, EA app,
+  Ubisoft and Battle.net, with their artwork. Turn on its dock button in Settings > **Games**; it is off by default.
+- **Better full-screen game detection** (from PR #34 by @CJKaufman): Unreal, Unity, Source and other engine windows,
+  and the games in your library, are recognized, so the dock stays out of the way.
+- **The notch steps aside** (#57): when an app window sits under it, the notch shrinks to a thin line, so you can see
+  and click the browser tabs below. Rest the mouse on the top edge of the screen to open it.
+- **Liquid glass menus and previews:** new styles for the right-click menus (Droplet, Capsules, Island) and for the dock
+  window previews (Pedestal, Fan, List), in Settings > General.
+- **12-hour clock** (#60).
+- **Close background apps** from the control center: Close first, then Force quit if the app doesn't respond.
+- **Fixes:** an app that moved to a new folder after an update can be added to the dock again (#61), Latin text is no
+  longer reversed in Arabic, dragging a file out of the Downloads stack no longer freezes FluidWin, the clipboard
+  history no longer copies an item again when you reuse it, glass windows redraw after a graphics driver reset, and
+  many small fixes from a deep code review.
+- **Turkish:** two strings polished and the Turkish README updated (PR #52 by @bugycugy).
 
 ## Keyboard shortcuts
 
