@@ -706,8 +706,12 @@ static void rinascondiBarreWindows() {
 // quelle di FluidWin che restano a schermo); SW_SHOWNOACTIVATE le rimette dov'erano senza rubare il primo piano
 static void rimettiFinestreRidotte() {
     EnumThreadWindows(GetCurrentThreadId(), [](HWND h, LPARAM) -> BOOL {
-        if (h != gMessaggi && IsIconic(h)) {
+        // (solo finestre visibili e con classe di FluidWin: una ridotta e poi nascosta resta WS_MINIMIZE e SW_SHOWNOACTIVATE
+        // la rimostrerebbe; una finestra di una estensione della shell sul thread principale non va toccata. Revisione
+        // indipendente prima della 1.6.1)
+        if (h != gMessaggi && IsIconic(h) && IsWindowVisible(h)) {
             wchar_t c[64] = L""; GetClassNameW(h, c, 64);
+            if (wcsncmp(c, L"FluidWin", 8) != 0) return TRUE;
             ShowWindowAsync(h, SW_SHOWNOACTIVATE);
             logf("finestra di FluidWin ridotta a icona da fuori (%ls %p): rimessa", c, (void*)h);
         }
@@ -5304,7 +5308,17 @@ static void aspettaComposizione() {
     else Sleep((DWORD)(attesa * 1000) + 1);
 }
 
-// Lo schermo dove si anima adesso: la finestra della prima animazione, altrimenti il dock, altrimenti il mouse (gelatina)
+// Lo schermo dove si anima adesso: la finestra della prima animazione (genio), altrimenti quella di una chiusura, di
+// un'apertura o di una gelatina, altrimenti il dock, altrimenti il mouse. Prima chiusure, aperture e gelatine non
+// contavano: una chiusura sul principale a 165 Hz mentre il mouse o il dock erano sul secondario a 75 Hz andava al
+// ritmo del secondario (Codex R20261211-215626-S1)
+static bool rettDiAltreAnimazioni(RECT& r) {
+    for (const auto& c : gChiusure) if (c.t0 >= 0) { r = c.da; return true; }
+    for (const auto& [h, a] : gApertureComposte) if (a.apparsa >= 0) { r = a.finestra; return true; }
+    for (const auto& a : gAperture) if (IsWindow(a.hwnd) && GetWindowRect(a.hwnd, &r)) return true;
+    for (const auto& g : gGelatine) if (IsWindow(g.hwnd) && GetWindowRect(g.hwnd, &r)) return true;
+    return false;
+}
 static HMONITOR monitorDelRitmo() {
     // (col genio 'attuale' non si aggiorna e al ripristino restava vuoto: si guardano partenza e arrivo)
     if (!gAnim.empty()) {
@@ -5322,6 +5336,7 @@ static HMONITOR monitorDelRitmo() {
         }
         RECT u{}; UnionRect(&u, &a.da, &a.a); return MonitorFromRect(&u, MONITOR_DEFAULTTONEAREST);
     }
+    { RECT r{}; if (rettDiAltreAnimazioni(r)) return MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST); }
     if (gDockOk && gDock.serveFotogramma() && gDock.monitorAttuale()) return gDock.monitorAttuale();
     POINT p{}; GetCursorPos(&p);
     return MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
