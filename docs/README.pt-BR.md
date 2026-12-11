@@ -17,7 +17,7 @@ O FluidWin é uma camada gratuita e de código aberto para a área de trabalho q
 
 Portátil · Sem privilégios de administrador · Sem alterações nos arquivos de sistema do Windows
 
-[Como experimentar](#como-experimentar) · [Como fechar](#como-fechar) · [Novidades da versão 1.6.0](#novidades-da-versão-160)
+[Como experimentar](#como-experimentar) · [Como fechar](#como-fechar) · [Novidades da versão 1.6.1](#novidades-da-versão-161)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Uma janela sendo minimizada no dock e saindo dele novamente">
@@ -137,28 +137,15 @@ idioma (são oito), o formato dos cantos, a aparência do vidro do dock e um dos
 
 ...e muito mais.
 
-## Novidades da versão 1.6.0
+## Novidades da versão 1.6.1
 
-A versão traz principalmente correções e refinamentos, além de uma biblioteca de jogos e novos visuais para menus e prévias.
+Correções para duas telas com taxas de atualização diferentes e para notebooks menos potentes.
 
-- **Biblioteca de jogos** (PR #25, de @CJKaufman): a seção Jogos encontra seus jogos da Steam, Epic, GOG, Xbox,
-  EA app, Ubisoft e Battle.net e mostra as capas de cada um. O botão no dock é desativado por padrão. Para ativá-lo, vá
-  a Configurações > **Jogos**.
-- **Melhor detecção de jogos em tela cheia** (da PR #34, de @CJKaufman): o FluidWin reconhece janelas do Unreal,
-  Unity, Source e de outras engines, além dos jogos da sua biblioteca, para que o dock não fique no caminho.
-- **O notch sai do caminho** (#57): quando a janela de um aplicativo fica embaixo dele, o notch se reduz a uma linha
-  fina para deixar as abas do navegador visíveis e acessíveis. Deixe o mouse na borda superior da tela para abri-lo.
-- **Menus e prévias em vidro líquido:** novos estilos para os menus do botão direito (Droplet, Capsules, Island) e
-  para as prévias das janelas no dock (Pedestal, Fan, List), em Configurações > Geral.
-- **Relógio de 12 horas** (#60).
-- **Feche aplicativos em segundo plano** pela central de controle: use Fechar primeiro e, se o aplicativo não
-  responder, use Forçar encerramento.
-- **Correções:** aplicativos que mudam de pasta após uma atualização podem ser adicionados ao dock novamente (#61);
-  textos em alfabeto latino não ficam mais invertidos em árabe; arrastar um arquivo para fora da pilha de Downloads não
-  trava mais o FluidWin; reutilizar um item do histórico da área de transferência não faz mais uma cópia duplicada;
-  as janelas de vidro são redesenhadas após a reinicialização do driver gráfico. Há ainda várias pequenas correções
-  feitas em uma revisão minuciosa do código.
-- **Turco:** ajustes em dois textos da interface e atualização do README em turco (PR #52, de @bugycugy).
+- **Duas telas, mais fluidas:** as animações, o dock e a onda da busca agora seguem a taxa de atualização da tela em que estão, então um monitor de 75 Hz ao lado de um notebook de 165 Hz não trava mais. Uma janela minimizada de uma tela para o dock da outra mantém o ritmo da tela que está atravessando.
+- **Menus Capsules e Island em telas pequenas:** em notebooks com escala alta, os menus do botão direito voltavam para o visual Droplet. Agora eles mantêm o estilo que você escolheu e só viram uma peça única se o menu expandido não couber.
+- **Menus mais ágeis:** o mouse não fica mais até um segundo atrasado enquanto um menu de vidro abre.
+- **Janelas de vidro mais leves:** a busca, a central de controle e as configurações não esperam mais pela tela a cada redesenho.
+- **Apps recém-instalados** aparecem na busca e na lista de apps sem reiniciar o FluidWin.
 
 ## Atalhos de teclado
 

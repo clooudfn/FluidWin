@@ -17,7 +17,7 @@ FluidWin est une surcouche de bureau gratuite et open source qui repense la faç
 
 Portable · Aucun droit administrateur requis · Aucune modification des fichiers système de Windows
 
-[Comment l’essayer](#comment-lessayer) · [Comment le quitter](#comment-le-quitter) · [Nouveautés de la version 1.6.0](#nouveautés-de-la-version-160)
+[Comment l’essayer](#comment-lessayer) · [Comment le quitter](#comment-le-quitter) · [Nouveautés de la version 1.6.1](#nouveautés-de-la-version-161)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Une fenêtre se réduit dans le dock, puis en ressort">
@@ -141,30 +141,15 @@ de FluidWin.
 
 … et bien d’autres choses.
 
-## Nouveautés de la version 1.6.0
+## Nouveautés de la version 1.6.1
 
-Surtout des correctifs et des finitions, mais aussi une bibliothèque de jeux et de nouveaux styles pour les menus et
-les aperçus.
+Des correctifs pour deux écrans à des fréquences différentes et pour les portables peu puissants.
 
-- **Bibliothèque de jeux** (PR #25 de @CJKaufman) : une vue Jeux retrouve vos titres Steam, Epic, GOG, Xbox, EA app,
-  Ubisoft et Battle.net, avec leurs visuels. Activez son bouton dans le dock via **Paramètres > Jeux** : il est
-  désactivé par défaut.
-- **Meilleure détection des jeux en plein écran** (issue de la PR #34 de @CJKaufman) : les fenêtres d’Unreal,
-  Unity, Source et d’autres moteurs de jeu, ainsi que les jeux de votre bibliothèque, sont reconnus pour que le dock
-  ne vous gêne pas.
-- **L’encoche s’efface** (#57) : si une fenêtre se trouve dessous, elle se réduit à un trait fin pour vous laisser
-  voir et cliquer sur les onglets du navigateur. Laissez le pointeur sur le bord supérieur de l’écran pour l’ouvrir.
-- **Menus et aperçus en verre liquide** : de nouveaux styles pour les menus contextuels (Goutte, Capsules, Île)
-  et les aperçus de fenêtres du dock (Piédestal, Éventail, Liste), dans **Paramètres > Général**.
-- **Horloge au format 12 heures** (#60).
-- **Fermeture des applications en arrière-plan** depuis le centre de contrôle : choisissez **Fermer**, puis **Forcer à quitter**
-  si elles ne répondent pas.
-- **Correctifs** : une application déplacée vers un autre dossier après une mise à jour peut de nouveau être ajoutée
-  au dock (#61) ; les caractères latins ne sont plus inversés en arabe ; sortir un fichier de la pile Téléchargements
-  en le faisant glisser ne bloque plus FluidWin ; l’historique du presse-papiers ne recopie plus un élément que vous
-  réutilisez ; les fenêtres translucides se redessinent après une réinitialisation du pilote graphique. S’y ajoutent
-  de nombreux petits correctifs issus d’une revue de code approfondie.
-- **Turc** : deux chaînes de texte affinées et le README turc mis à jour (PR #52 de @bugycugy).
+- **Deux écrans, plus fluides** : les animations, le dock et l’onde de la recherche suivent maintenant la fréquence de l’écran où ils se trouvent, si bien qu’un moniteur à 75 Hz à côté d’un portable à 165 Hz ne saccade plus. Une fenêtre réduite d’un écran vers le dock de l’autre garde le rythme de l’écran qu’elle traverse.
+- **Menus Capsules et Île sur les petits écrans** : sur les portables avec une mise à l’échelle élevée, les menus contextuels retombaient sur l’aspect Goutte. Ils gardent désormais le style choisi et ne se fondent en une seule pièce que si le menu déplié ne tient pas.
+- **Menus plus réactifs** : la souris ne prend plus jusqu’à une seconde de retard pendant l’ouverture d’un menu en verre.
+- **Fenêtres en verre plus légères** : la recherche, le centre de contrôle et les paramètres n’attendent plus l’écran à chaque nouveau dessin.
+- **Applications tout juste installées** : elles apparaissent dans la recherche et dans la liste des applications sans redémarrer FluidWin.
 
 ## Raccourcis clavier
 

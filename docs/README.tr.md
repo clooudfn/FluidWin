@@ -17,7 +17,7 @@ FluidWin; uygulamaları başlatma, pencereleri yönetme ve Windows 11'i kullanma
 
 Taşınabilir · Yönetici izni gerekmez · Windows sistem dosyalarını değiştirmez
 
-[Nasıl denenir?](#nasıl-denenir) · [Nasıl kapatılır?](#nasıl-kapatılır) · [1.6.0'daki yenilikler](#160daki-yenilikler)
+[Nasıl denenir?](#nasıl-denenir) · [Nasıl kapatılır?](#nasıl-kapatılır) · [1.6.1'deki yenilikler](#161deki-yenilikler)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Dock'a küçülen ve oradan geri çıkan bir pencere">
@@ -106,18 +106,15 @@ Basit bölümlere ayrılan ayarlardan her özelliği açıp kapatabilirsiniz. Se
 
 ...ve çok daha fazlası.
 
-## 1.6.0'daki yenilikler
+## 1.6.1'deki yenilikler
 
-Bu sürüm ağırlıklı olarak hata düzeltmeleri ve ince ayarlar getiriyor. Ayrıca oyun kitaplığı ile menü ve önizlemeler için yeni görünümler var.
+Farklı yenileme hızlarına sahip iki ekran kullananlar ve düşük güçlü dizüstü bilgisayarlar için düzeltmeler.
 
-- **Oyun kitaplığı** (@CJKaufman, PR #25): Oyunlar görünümü Steam, Epic, GOG, Xbox, EA app, Ubisoft ve Battle.net'teki oyunlarınızı kapak görselleriyle birlikte bulur. Dock düğmesini Ayarlar > **Oyunlar** bölümünden açabilirsiniz; varsayılan olarak kapalıdır.
-- **Tam ekran oyunları daha iyi algılama** (@CJKaufman, PR #34): Unreal, Unity, Source ve diğer motorların pencereleri ile kitaplığınızdaki oyunlar tanınır; böylece dock oyunun önüne çıkmaz.
-- **Çentik aradan çekiliyor** (#57): Bir uygulama penceresi çentiğin altında kaldığında çentik ince bir çizgiye dönüşür. Altındaki tarayıcı sekmelerini görebilir ve tıklayabilirsiniz. Çentiği açmak için fareyi ekranın üst kenarında bekletin.
-- **Sıvı cam menüler ve önizlemeler:** Sağ tık menüleri (Droplet, Capsules, Island) ve dock pencere önizlemeleri (Pedestal, Fan, List) için yeni stiller. Ayarlar > Genel bölümünde.
-- **12 saatlik saat biçimi** (#60).
-- **Arka plan uygulamalarını kapatma:** Denetim merkezinde önce Kapat'ı, uygulama yanıt vermezse Zorla kapat'ı kullanın.
-- **Düzeltmeler:** Güncelleme sonrası yeni bir klasöre taşınan uygulamalar yeniden dock'a eklenebiliyor (#61). Arapça arayüzde Latin harfli metin artık ters görünmüyor. İndirilenler yığınından dosya sürüklemek FluidWin'i artık dondurmuyor. Pano geçmişindeki bir öğeyi yeniden kullanmak onu bir kez daha kopyalamıyor. Grafik sürücüsü sıfırlandığında cam pencereler yeniden çiziliyor. Ayrıntılı kod incelemesinin ardından çok sayıda küçük düzeltme de yapıldı.
-- **Türkçe:** İki arayüz metni iyileştirildi ve Türkçe README güncellendi (@bugycugy, PR #52).
+- **İki ekranda daha akıcı:** Animasyonlar, dock ve arama dalgası artık bulundukları ekranın yenileme hızını izliyor. 165 Hz bir dizüstünün yanındaki 75 Hz bir monitör artık takılmıyor. Bir ekrandan diğer ekrandaki dock'a küçültülen pencere, o an geçtiği ekranın temposunu koruyor.
+- **Küçük ekranlarda Capsules ve Island menüleri:** Ölçeği yüksek dizüstülerde sağ tık menüleri Droplet görünümüne geri dönüyordu. Artık seçtiğiniz stili koruyor ve yalnızca genişletilmiş menü sığmazsa tek parçaya dönüşüyor.
+- **Daha çevik menüler:** Cam bir menü açılırken fare artık bir saniyeye kadar geride kalmıyor.
+- **Daha hafif cam pencereler:** Arama, denetim merkezi ve ayarlar artık her yeniden çizimde ekranı beklemiyor.
+- **Yeni yüklenen uygulamalar**, FluidWin'i yeniden başlatmadan aramada ve uygulama listesinde görünüyor.
 
 ## Klavye kısayolları
 

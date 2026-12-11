@@ -17,7 +17,7 @@ FluidWin es una capa de escritorio gratuita y de código abierto que cambia la f
 
 Portable · Sin permisos de administrador · Sin cambios en los archivos del sistema de Windows
 
-[Cómo probarlo](#cómo-probarlo) · [Cómo cerrarlo](#cómo-cerrarlo) · [Novedades de la versión 1.6.0](#novedades-de-la-versión-160)
+[Cómo probarlo](#cómo-probarlo) · [Cómo cerrarlo](#cómo-cerrarlo) · [Novedades de la versión 1.6.1](#novedades-de-la-versión-161)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Una ventana se minimiza en el dock y vuelve a salir de él">
@@ -106,18 +106,15 @@ Puedes activar o desactivar cada función desde los ajustes, organizados en secc
 
 …y mucho más.
 
-## Novedades de la versión 1.6.0
+## Novedades de la versión 1.6.1
 
-Sobre todo correcciones y ajustes de acabado, además de una biblioteca de juegos y nuevos estilos para los menús y las vistas previas.
+Correcciones para dos pantallas con frecuencias distintas y para portátiles poco potentes.
 
-- **Biblioteca de juegos** (PR #25 de @CJKaufman): una vista de Juegos que encuentra tus juegos de Steam, Epic, GOG, Xbox, EA app, Ubisoft y Battle.net, con sus carátulas. Activa su botón del dock en Ajustes > **Juegos**; viene desactivado de forma predeterminada.
-- **Mejor detección de juegos a pantalla completa** (a partir de la PR #34 de @CJKaufman): reconoce los juegos de tu biblioteca y las ventanas de Unreal, Unity, Source y otros motores, para que el dock no estorbe.
-- **La muesca se hace a un lado** (#57): cuando hay una ventana debajo, la muesca se reduce a una línea fina para que puedas ver y pulsar las pestañas del navegador que quedan debajo. Deja el puntero en el borde superior de la pantalla para abrirla.
-- **Menús y vistas previas de cristal líquido:** nuevos estilos para los menús contextuales (Gota, Cápsulas, Isla) y para las vistas previas de ventanas del dock (Pedestal, Abanico, Lista), en Ajustes > General.
-- **Reloj de 12 horas** (#60).
-- **Cerrar aplicaciones en segundo plano** desde el centro de control: primero elige Cerrar; si la aplicación no responde, elige Forzar cierre.
-- **Correcciones:** si una actualización mueve una aplicación a otra carpeta, puedes volver a añadirla al dock (#61); el texto en alfabeto latino ya no se invierte en árabe; arrastrar un archivo fuera de la pila de Descargas ya no bloquea FluidWin; el historial del portapapeles ya no vuelve a copiar un elemento al reutilizarlo; las ventanas de cristal se vuelven a dibujar tras un reinicio del controlador gráfico; y se han hecho muchas correcciones pequeñas a raíz de una revisión a fondo del código.
-- **Turco:** se pulieron dos textos y se actualizó el README en turco (PR #52 de @bugycugy).
+- **Dos pantallas, más fluidas:** las animaciones, el dock y la onda de la búsqueda siguen ahora la frecuencia de la pantalla en la que están, así que un monitor de 75 Hz junto a un portátil de 165 Hz ya no va a tirones. Una ventana que se minimiza desde una pantalla hacia el dock de la otra mantiene el ritmo de la pantalla que está cruzando.
+- **Menús Capsules e Island en pantallas pequeñas:** en portátiles con una escala alta, los menús del botón derecho volvían al aspecto Droplet. Ahora mantienen el estilo que elegiste y solo se unen en una sola pieza si el menú ampliado no cabe.
+- **Menús más ágiles:** el ratón ya no se retrasa hasta un segundo mientras se abre un menú de cristal.
+- **Ventanas de cristal más ligeras:** la búsqueda, el centro de control y los ajustes ya no esperan a la pantalla en cada redibujado.
+- **Apps recién instaladas:** aparecen en la búsqueda y en la lista de apps sin reiniciar FluidWin.
 
 ## Atajos de teclado
 
