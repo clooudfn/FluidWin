@@ -1,41 +1,43 @@
-[English](../README.md) | **Türkçe**
+[![RemadeByAI'da listeleniyor](https://remadebyai.com/assets/badge/listed-dark.svg)](https://remadebyai.com/apps/fluidwin/)
+
+<details>
+<summary>Dil seçin</summary>
+
+[English](../README.md) · [Italiano](README.it.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md) · [العربية](README.ar.md) · **Türkçe**
+
+</details>
 
 # FluidWin
 
-> Bu sayfa, [İngilizce README](../README.md) dosyasının Türkçe çevirisidir. Sürüm notları yalnızca İngilizce sürümde yer alır.
+**Daha akıcı bir Windows 11.**
 
-**Windows, sıfırdan yeniden tasarlandı. Tek bir kişiden, sevgiyle.**
+FluidWin; uygulamaları başlatma, pencereleri yönetme ve Windows 11'i kullanma biçiminizi yeniden şekillendiren ücretsiz, açık kaynaklı bir masaüstü katmanıdır. FluidWin'den çıktığınızda Windows'un kendi görev çubuğu geri gelir.
 
-FluidWin benim küçük kişisel projem. Bir gün Windows daha yumuşak, daha canlı ve kullanması daha keyifli olsaydı
-nasıl hissettirirdi diye merak ettim. Ben de onu parça parça yeniden tasarlamaya başladım.
+**[↓ Windows 11 için indir](https://github.com/clooudfn/FluidWin/releases/latest)**
 
-Windows 11'in üstünde çalışan ve görünümünü ile hissini değiştiren bir uygulama. Kapattığınızda Windows tam eski
-hâline döner.
+Taşınabilir · Yönetici izni gerekmez · Windows sistem dosyalarını değiştirmez
+
+[Nasıl denenir?](#nasıl-denenir) · [Nasıl kapatılır?](#nasıl-kapatılır) · [1.6.0'daki yenilikler](#160daki-yenilikler)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Dock'a küçülen ve oradan geri çıkan bir pencere">
 </p>
 
-## Neler yapıyor
+**Tek kişinin, sevgisiyle yaptığı bir proje.** Windows'un daha yumuşak, daha canlı ve kullanması daha keyifli olmasını istedim. Ben de onu parça parça yeniden tasarlamaya başladım.
+
+## Neler yapıyor?
 
 ### Dock
 
-Dock, görev çubuğunun yerini alır. Uygulamalarınızı gösterir; bir uygulamanın yeni bildirimi olduğunda simgesinde
-küçük bir sayı belirir. Sonda bir **İndirilenler** yığını (son dosyalarınızı görmek için tıklayın) ve dosyaları
-silmek için üzerine sürükleyebileceğiniz **Geri Dönüşüm Kutusu** bulunur.
+Dock, görev çubuğunun yerini alır. Uygulamalarınızı gösterir; bir uygulamanın yeni bildirimi varsa simgesinde küçük bir sayı belirir. Sonda bir **İndirilenler** yığını (son dosyalarınızı görmek için tıklayın) ve dosyaları silmek için üzerine sürükleyebileceğiniz **Geri Dönüşüm Kutusu** bulunur.
 
-Fareyi bir uygulamanın üzerinde tutun: pencerelerinin **canlı önizlemeleri** simgenin arkasından yükselir. Bir
-uygulamaya sağ tıklayarak **komutlarına** ulaşın (yeni pencere, son dosyalar vb.; Windows'un gösterdiklerinin
-aynısı), simgeleri sürükleyerek **yeniden sıralayın** ve görmek istemediğiniz uygulamaları gizleyin. Dock ekranın
-**altında, üstünde, solunda veya sağında** durabilir (**Alt** tuşunu basılı tutup başka bir kenara sürükleyin);
-masaüstünü göstermek ve pencerelerinizi geri getirmek için düğmeleri vardır.
+Fareyi bir uygulamanın üzerinde tutun: pencerelerinin **canlı önizlemeleri** simgenin arkasından yükselir. Bir uygulamaya sağ tıklayarak **komutlarına** ulaşın (yeni pencere, son dosyalar vb.; Windows'un gösterdiklerinin aynısı), simgeleri sürükleyerek **yeniden sıralayın** ve görmek istemediğiniz uygulamaları gizleyin. Dock ekranın **altında, üstünde, solunda veya sağında** durabilir (**Alt** tuşunu basılı tutup başka bir kenara sürükleyin). Masaüstünü göstermek ve pencerelerinizi geri getirmek için düğmeleri de vardır.
 
-Birden fazla ekran kullanıyorsanız fareyi diğer ekranın kenarına götürün, dock oraya geçer.
+Birden fazla ekran kullanıyorsanız fareyi diğer ekranın kenarına götürün; dock oraya taşınır.
 
 ### Çentik
 
-Ekranın üstünde saati gösteren küçük bir çentik (notch) bulunur. Bir şey olduğunda büyür ve onu gösterir:
-değiştirdiğinizde ses düzeyi, gelen bildirimler, çalan şarkı ve denetim düğmeleri, bir de zamanlayıcı.
+Ekranın üstünde saati gösteren küçük bir çentik vardır. Bir şey olduğunda genişler ve onu gösterir: değiştirirken ses düzeyini, geldikçe bildirimleri, çalan parçayı ve denetimlerini ya da zamanlayıcıyı.
 
 <table>
   <tr>
@@ -48,80 +50,55 @@ değiştirdiğinizde ses düzeyi, gelen bildirimler, çalan şarkı ve denetim d
   </tr>
 </table>
 
-Çentiğin bir de **rafı** var: dosyaları çentiğe sürükleyip orada bekletin, sonra ihtiyacınız olan yere sürükleyip
-bırakın. Bir uygulama mikrofonu veya kamerayı kullanırken küçük bir nokta yanar; kulaklık taktığınızda ya da pil
-azaldığında kısa bir bildirim görünür. Çalan şarkıya tıklarsanız onu çalan uygulamaya geçersiniz. Temiz bir ekran
-tercih ediyorsanız çentik, gösterecek bir şeyi olana kadar gizli kalabilir.
+Bir de **rafı** vardır: dosyaları geçici olarak koymak için çentiğe sürükleyip bırakın, sonra ihtiyaç duyduğunuz yere sürükleyin. Bir uygulama mikrofonu veya kamerayı kullanırken küçük bir nokta yanar. Kulaklık bağladığınızda veya pil azaldığında kısa bir bildirim görünür. Çalan parçaya tıklarsanız onu çalan uygulamaya geçersiniz. Sade bir ekran tercih ederseniz çentik, gösterecek bir şeyi olana kadar gizli kalabilir.
 
-### Denetim Merkezi
+### Denetim merkezi
 
-Dock'un son simgesi Denetim Merkezi'ni açar. Her şey aynı cam panelin içinde açılır: Wi-Fi, Bluetooth, koyu tema,
-uyanık tut, sessiz mod (belirli bir süre için de), zamanlayıcı, mikrofon, bildirimler, takvim, hava durumu ve
-haberler (şehri, haber kaynağını ve °C veya °F birimini siz seçersiniz). Tam orada bir **Wi-Fi ağı**
-seçebilirsiniz; takvim Windows takvimini izler, Miladi takvim seçili olmadığında da. Dizüstü bilgisayarlarda pili ve
-kalan süreyi de gösterir.
+Dock'un son simgesi denetim merkezini açar. Her şey aynı cam panel içinde açılır: Wi-Fi, Bluetooth, koyu tema, uyanık tutma, sessiz mod (belirli bir süre için de ayarlanabilir), zamanlayıcı, mikrofon, bildirimler, takvim, hava durumu ve haberler (şehri, haber kaynağını ve °C veya °F birimini siz seçersiniz). Bir **Wi-Fi ağına** doğrudan buradan bağlanabilirsiniz. Takvim, Miladi olmasa bile Windows'ta seçili takvimi izler. Dizüstü bilgisayarlarda pil durumunu ve kalan süreyi de gösterir.
 
 <p align="center">
-  <img src="gif/centro.gif" width="320" alt="Dock'tan açılan Denetim Merkezi">
+  <img src="gif/centro.gif" width="320" alt="Denetim merkezinin dock'tan açılması">
   &nbsp;&nbsp;
-  <img src="gif/mixer.gif" width="320" alt="Denetim Merkezi'ndeki ses karıştırıcısı">
+  <img src="gif/mixer.gif" width="320" alt="Denetim merkezindeki ses karıştırıcısı">
 </p>
 
-Buradan **ses karıştırıcısını** da açarsınız: her ses çıkışının ses düzeyi ve altında, çalan her uygulama için ayrı
-bir ses düzeyi. Yanında, en son kopyaladıklarınızı gösteren **pano geçmişi** bulunur.
+Buradan **ses karıştırıcısını** da açabilirsiniz: her ses çıkışının düzeyi ve altında, ses çalan her uygulama için ayrı bir ses düzeyi bulunur. Yanında, en son kopyaladıklarınızı gösteren **pano geçmişi** vardır.
 
-### Hareket eden pencereler
+### Hareketli pencereler
 
-Pencereler cin efektiyle **dock'a küçülür** ve oradan geri çıkar. Küçük bir sıçramayla **açılır ve kapanır**;
-sürüklerken içerikleri canlı kalarak biraz "jöle gibi" olurlar.
+Pencereler Genie efektiyle **dock'a küçülür** ve oradan geri çıkar. Hafifçe sekerek **açılıp kapanır**; sürüklerken de içerikleri canlı kalır ve jöle gibi hafifçe sallanırlar.
 
 <p align="center">
-  <img src="gif/gelatina.gif" width="640" alt="Sürüklenirken esneyen bir pencere">
+  <img src="gif/gelatina.gif" width="640" alt="Sürüklenirken sallanan bir pencere">
 </p>
 
 ### Sağ tık menüsü
 
-Masaüstünde ve Dosya Gezgini'nde sağ tık menüsü her şeyi tek yerde toplar: artık "Daha fazla seçenek göster" yok.
-Windows menüsündeki girdilerin aynısını küçük simgelerle, hızlı bir **Yönetici olarak çalıştır** seçeneğiyle ve
-altta, fareyi üzerine getirince kalan girdileri gösteren bir okla sunar.
+Masaüstünde ve Dosya Gezgini'nde sağ tık menüsü her şeyi tek bir yerde toplar: artık “Daha fazla seçenek göster”e gerek yok. Windows menüsündeki öğeleri küçük simgelerle, hızlı erişilen bir **Yönetici olarak çalıştır** komutuyla ve fareyi üzerine getirince kalan seçenekleri gösteren bir okla sunar.
 
 <p align="center">
-  <img src="gif/menu-destro.gif" width="560" alt="Dosya Gezgini'nde sağ tık menüsü">
+  <img src="gif/menu-destro.gif" width="560" alt="Dosya Gezgini'ndeki sağ tık menüsü">
 </p>
 
-### Arama ve genel bakış
+### Arama ve genel görünüm
 
-**Win+Tab** aramayı açar: uygulamalar, dosyalar ve klasörler (Windows arama dizininden), ayarlar ve hızlı
-hesaplamalar; bu sırada ekranın kenarlarını bir renk dalgası aydınlatır. **Alt+Tab** açık tüm pencerelere genel
-bakışı açar ve Windows'unkiyle aynı şekilde kullanılır: Alt'ı basılı tutun, geçmek için Tab'a basın, bırakınca
-geçiş yapılır.
+**Win+Tab**, ekran kenarlarını bir renk dalgasıyla aydınlatırken aramayı açar: uygulamalar, dosyalar ve klasörler (Windows arama dizininden), ayarlar ve hızlı hesaplamalar. **Alt+Tab**, açık pencerelerinizin genel görünümünü açar. Windows'taki gibi kullanılır: Alt tuşunu basılı tutun, Tab ile ilerleyin ve geçiş yapmak için Alt'ı bırakın.
 
 <p align="center">
-  <img src="gif/ricerca.gif" width="640" alt="Renkli kenarlarıyla arama">
+  <img src="gif/ricerca.gif" width="640" alt="Renkli ekran kenarlarıyla arama">
 </p>
 
-### Yaslama
+### Pencere yerleştirme
 
-Bir pencereyi ekranın üst kenarına sürükleyerek büyütün, sol veya sağ kenarına sürükleyerek ekranın yarısını
-kaplatın, bir köşeye sürükleyerek dörtte birini kaplatın. Cam bir önizleme pencerenin nereye gideceğini gösterir ve
-pencere yerine kayar. Klavyeden **Win+Sol** ve **Win+Sağ** aynı işi yapar. Bir düzen seçmek için fareyi büyütme
-düğmesinin üzerinde tutun (veya **Win+Z**'ye basın): iki yarım, üçte iki ile üçte bir, üç sütun ya da dört çeyrek.
-Büyütülmüş bir pencereyi başlık çubuğundan sürükleyerek ayırın, eski boyutuna döndürmek için başlık çubuğuna çift
-tıklayın. FluidWin'in yaslaması, Windows'unkinin yerini yalnızca FluidWin açıkken alır (Ayarlar'da
-**Animasyonlar** bölümünden geri dönebilirsiniz). Yönetici olarak başlatılan uygulamalar FluidWin ile
-yaslanamaz.
+Bir pencereyi büyütmek için ekranın üst kenarına, ekranın yarısını kaplaması için sol veya sağ kenara, dörtte birini kaplaması için köşeye sürükleyin. Cam önizleme pencerenin nereye gideceğini gösterir; pencere kayarak yerine oturur. Klavyeden **Win+Sol** ve **Win+Sağ** aynı işi yapar. Düzen seçmek için fareyi büyütme düğmesinin üzerinde bekletin veya **Win+Z** tuşlarına basın: iki yarım, üçte iki ve üçte bir, üç sütun veya dört çeyrek. Büyütülmüş pencereyi yerinden almak için başlık çubuğundan sürükleyin ya da eski boyutuna döndürmek için başlık çubuğuna çift tıklayın. FluidWin'in pencere yerleştirmesi, yalnızca uygulama açıkken Windows'unkinin yerini alır; ayarlardaki **Animasyonlar** bölümünden Windows'unkine dönebilirsiniz. Yönetici olarak başlatılan uygulamaların pencerelerini FluidWin yerleştiremez.
 
 ### Özel imleçler
 
-Bir imleç paketini (DeviantArt'ta bulduklarınız gibi bir `.zip`, `.rar` veya `.7z`) ayarların **İmleç**
-bölümüne bırakın: FluidWin hangi imlecin nereye gideceğini çözer ve açık kaldığı sürece onu kullanır. FluidWin
-kapanınca Windows imleçleriniz geri gelir. Windows ayarlarının özel imleçleri uygulamadığı Windows sürümlerinde de
-çalışır.
+Bir imleç paketini (DeviantArt'takiler gibi bir `.zip`, `.rar` veya `.7z`) ayarların **İmleç** bölümüne sürükleyip bırakın. FluidWin hangi imlecin nerede kullanılacağını belirler ve açık olduğu sürece onları kullanır. FluidWin'i kapattığınızda Windows imleçleriniz geri gelir. Windows ayarlarının özel imleçleri uygulamadığı Windows derlemelerinde de çalışır.
 
 ### Ayarlar
 
-Her özellik, basit bölümlere ayrılmış ayarlardan açılıp kapatılabilir. Ayrıca dili (sekiz dil), köşelerin
-biçimini, dock camının görünümünü ve FluidWin'in kendi duvar kağıtlarından birini de seçersiniz.
+Basit bölümlere ayrılan ayarlardan her özelliği açıp kapatabilirsiniz. Sekiz dilden birini, köşelerin şeklini, dock camının görünümünü ve FluidWin'in kendi duvar kâğıtlarından birini de seçebilirsiniz.
 
 <p align="center">
   <img src="gif/impostazioni.gif" width="560" alt="Ayarlar penceresi">
@@ -129,96 +106,91 @@ biçimini, dock camının görünümünü ve FluidWin'in kendi duvar kağıtlar�
 
 ...ve çok daha fazlası.
 
+## 1.6.0'daki yenilikler
+
+Bu sürüm ağırlıklı olarak hata düzeltmeleri ve ince ayarlar getiriyor. Ayrıca oyun kitaplığı ile menü ve önizlemeler için yeni görünümler var.
+
+- **Oyun kitaplığı** (@CJKaufman, PR #25): Oyunlar görünümü Steam, Epic, GOG, Xbox, EA app, Ubisoft ve Battle.net'teki oyunlarınızı kapak görselleriyle birlikte bulur. Dock düğmesini Ayarlar > **Oyunlar** bölümünden açabilirsiniz; varsayılan olarak kapalıdır.
+- **Tam ekran oyunları daha iyi algılama** (@CJKaufman, PR #34): Unreal, Unity, Source ve diğer motorların pencereleri ile kitaplığınızdaki oyunlar tanınır; böylece dock oyunun önüne çıkmaz.
+- **Çentik aradan çekiliyor** (#57): Bir uygulama penceresi çentiğin altında kaldığında çentik ince bir çizgiye dönüşür. Altındaki tarayıcı sekmelerini görebilir ve tıklayabilirsiniz. Çentiği açmak için fareyi ekranın üst kenarında bekletin.
+- **Sıvı cam menüler ve önizlemeler:** Sağ tık menüleri (Droplet, Capsules, Island) ve dock pencere önizlemeleri (Pedestal, Fan, List) için yeni stiller. Ayarlar > Genel bölümünde.
+- **12 saatlik saat biçimi** (#60).
+- **Arka plan uygulamalarını kapatma:** Denetim merkezinde önce Kapat'ı, uygulama yanıt vermezse Zorla kapat'ı kullanın.
+- **Düzeltmeler:** Güncelleme sonrası yeni bir klasöre taşınan uygulamalar yeniden dock'a eklenebiliyor (#61). Arapça arayüzde Latin harfli metin artık ters görünmüyor. İndirilenler yığınından dosya sürüklemek FluidWin'i artık dondurmuyor. Pano geçmişindeki bir öğeyi yeniden kullanmak onu bir kez daha kopyalamıyor. Grafik sürücüsü sıfırlandığında cam pencereler yeniden çiziliyor. Ayrıntılı kod incelemesinin ardından çok sayıda küçük düzeltme de yapıldı.
+- **Türkçe:** İki arayüz metni iyileştirildi ve Türkçe README güncellendi (@bugycugy, PR #52).
+
 ## Klavye kısayolları
 
-| Tuşlar             | Ne yapar                                                                                           |
-|--------------------|----------------------------------------------------------------------------------------------------|
-| Alt+Tab            | Açık pencerelere genel bakış                                                                       |
-| Win+Tab            | Arama                                                                                              |
-| Ctrl+Win+T         | Etkin pencereyi her zaman üstte tut (veya bırak)                                                   |
-| Win+Sol/Sağ        | Etkin pencereyi ekranın yarısına yasla                                                             |
-| Win+Z              | Etkin pencere için bir düzen seç                                                                   |
-| Ctrl+Alt+Shift+F12 | Acil çıkış: FluidWin'den çıkar ve FluidWin yanıt vermese bile Windows'u eski hâline getirir        |
+| Tuşlar | İşlev |
+|---|---|
+| Alt+Tab | Açık pencerelerin genel görünümü |
+| Win+Tab | Arama |
+| Ctrl+Win+T | Etkin pencereyi her zaman üstte tutar veya bu özelliği kapatır |
+| Win+Sol/Sağ | Etkin pencereyi ekranın yarısına yerleştirir |
+| Win+Z | Etkin pencere için düzen seçer |
+| Ctrl+Alt+Shift+F12 | Acil çıkış: FluidWin yanıt vermese bile kapatır ve Windows'u eski hâline getirir |
 
-## Nasıl denerim
+## Nasıl denenir?
 
-1. **[Son sürüme](../../../releases/latest)** gidin ve `FluidWin-x.y.z.zip` dosyasını indirin (**Assets**
-   altında).
-2. Herhangi bir yere çıkarın ve `FluidWin.exe` dosyasını açın.
+1. **[En son sürüme](https://github.com/clooudfn/FluidWin/releases/latest)** gidin ve **Assets** bölümünden `FluidWin-x.y.z.zip` dosyasını indirin.
+2. Arşivi istediğiniz yere çıkarın ve `FluidWin.exe` dosyasını açın.
 
-Hepsi bu. Kurulacak ve indirilecek başka bir şey yok.
+Hepsi bu. Kurulum gerekmez, başka bir şey indirmeniz de gerekmez.
 
-> Windows "Windows bilgisayarınızı korudu" diyebilir: dijital imzası olmayan yeni uygulamalarda bu olur.
-> **Ek bilgi**'ye, sonra **Yine de çalıştır**'a tıklayın.
+> Windows, “Windows bilgisayarınızı korudu” uyarısı gösterebilir. Bu, dijital imzası olmayan yeni uygulamalarda olur. Önce **Daha fazla bilgi**, ardından **Yine de çalıştır** seçeneğine tıklayın.
 
 **Windows 11** gerekir.
 
-## Nasıl kapatırım
+## Nasıl kapatılır?
 
-Şunlardan biri FluidWin'den çıkar:
+FluidWin'den şu yollarla çıkabilirsiniz:
 
-- dock'un boş bir yerine sağ tıklayın, ardından **FluidWin'den çık**;
-- **Ayarlar**, **Genel**, **FluidWin'den çık**;
-- **Denetim Merkezi** (dock'un sağındaki son simge), ardından **Arka planda**, **FluidWin**, **Çık**;
-- **Ctrl+Alt+Shift+F12**, acil çıkış. Küçük, ayrı bir FluidWin işlemi tarafından yürütülür; bu yüzden FluidWin
-  donsa bile çalışır: FluidWin yanıt vermezse zorla kapatılır ve Windows yine de eski hâline getirilir.
+- Dock'ta boş bir yere sağ tıklayıp **FluidWin'den çık** seçeneğini seçin.
+- **Ayarlar** > **Genel** > **FluidWin'den çık** yolunu izleyin.
+- **Denetim merkezini** (dock'un en sağındaki simge) açıp **Arka planda** > **FluidWin** > **Çıkış** yolunu izleyin.
+- Acil çıkış için **Ctrl+Alt+Shift+F12** tuşlarına basın. Bu kısayolu ayrı, küçük bir FluidWin işlemi yönetir. FluidWin donarsa bile çalışır: uygulama yanıt vermediğinde zorla kapatılır ve Windows yine eski hâline döner.
 
-FluidWin kapandığında (veya çöktüğünde ya da Görev Yöneticisi'nden kapatıldığında) Windows eski hâline döner: görev
-çubuğu geri gelir, pencereler yeniden görünür ve opak olur, Windows'un kendi animasyonları, Yaslama, imleçleri ve
-"her zaman üstte" ayarı geri yüklenir ve dock için ayrılan alan serbest bırakılır. FluidWin, Windows sistem
-dosyalarını asla değiştirmez.
+FluidWin'den çıktığınızda (uygulama çöktüğünde veya Görev Yöneticisi'nden kapatıldığında da) Windows eski hâline döner: görev çubuğu geri gelir, pencereler yeniden görünür ve opak olur, Windows'un kendi animasyonları, pencere yerleştirmesi, imleçleri ve “her zaman üstte” durumu geri yüklenir, dock'a ayrılan alan serbest kalır. FluidWin hiçbir zaman Windows sistem dosyalarını değiştirmez.
 
-Bir istisna: **FluidWin bildirimleri**ni açtıysanız Windows bildirim başlıkları, siz bu seçeneği kapatana kadar
-kapalı kalır; çünkü Windows bu ayarı yalnızca oturum açtığınızda okur.
+Tek istisna: **FluidWin bildirimlerini** açtıysanız Windows bildirim başlıkları, bu seçeneği kapatana kadar devre dışı kalır. Çünkü Windows bu ayarı yalnızca oturum açarken okur.
 
-Ayarlardan her özelliği ayrı ayrı açıp kapatabilirsiniz. FluidWin'i tamamen kaldırmak için uygulamadan çıkın ve
-klasörünü silin.
+Her özelliği ayarlardan açıp kapatabilirsiniz. FluidWin'i tamamen kaldırmak için uygulamadan çıkın ve klasörünü silin.
 
 ## Güncellemeler
 
-Burada yeni bir sürüm yayımlandığında FluidWin, bir sonraki açılışında sağ üst köşede küçük bir kartla size
-haber verir. **İndir**'e tıklayın: yeni sürümü bu sayfadan indirir, dosyanın yayımlananın birebir aynısı olduğunu
-denetler, kendini değiştirir ve yeniden başlar. Siz tıklamadıkça hiçbir şey olmaz. Denetimi ayarlarda **Genel**,
-**Güncelleştirmeleri denetle** bölümünden kapatabilirsiniz.
+Burada yeni bir sürüm yayımlandığında FluidWin bir sonraki açılışta sağ üst köşede küçük bir kart gösterir. **İndir**'e tıkladığınızda yeni sürümü bu sayfadan indirir, dosyanın yayımlanan dosyayla birebir aynı olduğunu doğrular, kendini yeni sürümle değiştirir ve yeniden başlar. Siz tıklamadıkça hiçbir işlem yapılmaz. Ayarlarda **Genel** > **Güncellemeleri denetle** seçeneğinden denetimi kapatabilirsiniz.
 
-## FluidWin nasıl yapıldı
+## FluidWin nasıl geliştiriliyor?
 
-FluidWin yapay zekâ destekli bir proje; Claude Code ile geliştirildi.
+FluidWin, Claude Code ile geliştirilen yapay zekâ destekli bir projedir.
 
-Her kod satırını kendim yazmıyorum. Benim rolüm vizyonu belirlemek, deneyimi tasarlamak, mimari kararlar vermek,
-geliştirme sınırlarını koymak, uygulamayı gözden geçirmek, sonuçları test etmek ve yazılım istediğim gibi
-davranana kadar her yinelemeye yön vermek.
+Her kod satırını kendim yazmıyorum. Benim görevim vizyonu belirlemek, deneyimi tasarlamak, mimari kararları almak, geliştirme sınırlarını koymak, uygulamayı incelemek, sonuçları test etmek ve yazılım amaçlandığı gibi davranana kadar her geliştirme adımına yön vermek.
 
-Yapay zekâ uygulama aracıdır, projenin sahibi değil.
+Yapay zekâ projenin sahibi değil, geliştirme aracıdır.
 
-Temel tasarım ilkelerimden biri FluidWin'i olabildiğince müdahalesiz tutmak: işletim sistemini değiştirmeye ya da
-derinlemesine kurcalamaya çalışmak yerine Windows'un üstünde çalışır.
+Temel tasarım ilkelerimden biri FluidWin'in sisteme mümkün olduğunca az müdahale etmesi. İşletim sisteminin yerini almaya ya da onu kökten değiştirmeye çalışmak yerine Windows'un üzerinde çalışıyor.
 
-Yapay zekâ destekli geliştirmenin; net bir yönlendirme, dikkatli denetim, test ve kişisel sorumlulukla birleştiğinde
-anlamlı yazılımlar ortaya çıkarabileceğine inanıyorum.
+Açık bir hedef, dikkatli denetim, test ve kişisel sorumlulukla birleştiğinde yapay zekâ destekli geliştirmenin anlamlı yazılımlar ortaya çıkarabileceğine inanıyorum.
 
-Kaynak kodu herkese açık; herkes FluidWin'in nasıl çalıştığına bakıp sonucu kendi başına değerlendirebilir.
+Kaynak kodu açık; herkes FluidWin'in nasıl çalıştığını inceleyebilir ve sonucu kendisi değerlendirebilir.
 
-## Bilmeniz gerekenler
+## Bilmekte fayda var
 
-- Bu hâlâ **erken bir sürüm**. Kendi bilgisayarımda dikkatle denedim ama dünyadaki her bilgisayarda değil. Bir şey
-  çalışmazsa [Issues](../../../issues) bölümünden bana söyleyin. Ayarlarda **Genel**, **Tanılama**, **Kopyala**
-  size oraya yapıştırmanız için (kişisel veri içermeyen) kısa bir rapor verir.
-- Arayüz şu dillerde sunuluyor: **İtalyanca, İngilizce, İspanyolca, Fransızca, Almanca, Portekizce, Arapça ve
-  Türkçe** (ayarlardan değiştirebilirsiniz). İtalyanca ve İngilizce dışındaki çeviriler yenidir: bir şey tuhaf
-  okunuyorsa bana söyleyin.
-- Yönetici hakları istemez, Windows dosyalarına dokunmaz ve başka uygulamalara kod enjekte etmez.
-- Yalnızca hava durumu ve şehir araması ([Open-Meteo](https://open-meteo.com)), haberler (ANSA, BBC News, The
-  Guardian veya Al Jazeera'nın herkese açık beslemeleri) ve açılışta GitHub'a yeni sürüm olup olmadığını sormak için
-  internete çıkar (kişisel veri gönderilmez).
+- Bu hâlâ bir **erken sürüm**. Kendi bilgisayarımda dikkatle test ettim, ama dünyadaki her bilgisayarda değil. Bir şey çalışmazsa [Sorunlar](https://github.com/clooudfn/FluidWin/issues) bölümünde bana bildirin. Ayarlarda **Genel** > **Tanılama** > **Kopyala** ile kişisel veri içermeyen kısa bir rapor alıp bildiriminize yapıştırabilirsiniz.
+- Arayüz **İtalyanca, İngilizce, İspanyolca, Fransızca, Almanca, Portekizce (Brezilya), Arapça ve Türkçe** dillerinde kullanılabilir; dili ayarlardan değiştirebilirsiniz. İtalyanca ve İngilizce dışındaki çeviriler yeni. Kulağa tuhaf gelen bir şey varsa bana bildirin.
+- Yönetici izni istemez, Windows dosyalarına dokunmaz ve başka uygulamalara kod enjekte etmez.
+- Yalnızca hava durumu ve şehir araması ([Open-Meteo](https://open-meteo.com)), haberler (ANSA, BBC News, The Guardian veya Al Jazeera'nın herkese açık akışları) ve açılışta GitHub'da yeni sürüm olup olmadığını denetlemek için internete bağlanır. Kişisel veri gönderilmez.
 
-## Kodu incelemek isteyenler için
+## Koda göz atmak isteyenler için
 
-Hepsi burada, C++ ile. Derlemek için `mingw-w64-ucrt-x86_64-gcc` paketiyle [MSYS2](https://www.msys2.org)
-gerekir; ardından `compila.ps1` dosyasını çalıştırın.
+Kodun tamamı burada ve C++ ile yazıldı. Derlemek için [MSYS2](https://www.msys2.org) ile `mingw-w64-ucrt-x86_64-gcc` gerekli. Ardından `compila.ps1` dosyasını çalıştırın.
+
+## Çeviriler
+
+FluidWin'i çevirenlere teşekkürler: Türkçe için @bugycugy, Arapça için @ahmdmusa.
 
 ## Lisans
 
 [MIT](../LICENSE): özgürce kullanabilir, değiştirebilir ve paylaşabilirsiniz. (c) 2026 Clooudy.
 
-FluidWin bağımsız bir projedir, Microsoft ile bağlantısı yoktur.
+FluidWin bağımsız bir projedir; Microsoft ile bağlantısı yoktur.

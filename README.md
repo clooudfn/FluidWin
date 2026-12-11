@@ -1,6 +1,11 @@
 [![Listed on RemadeByAI](https://remadebyai.com/assets/badge/listed-dark.svg)](https://remadebyai.com/apps/fluidwin/)
 
-**English** | [Türkçe](docs/README.tr.md)
+<details>
+<summary>Choose language</summary>
+
+**English** · [Italiano](docs/README.it.md) · [Español](docs/README.es.md) · [Français](docs/README.fr.md) · [Deutsch](docs/README.de.md) · [Português (Brasil)](docs/README.pt-BR.md) · [العربية](docs/README.ar.md) · [Türkçe](docs/README.tr.md)
+
+</details>
 
 # FluidWin
 
