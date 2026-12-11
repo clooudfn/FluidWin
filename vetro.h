@@ -242,11 +242,16 @@ public:
     }
 
 private:
+    // Senza attesa dello schermo (D2D1_PRESENT_OPTIONS_IMMEDIATELY): il ritmo lo da' gia' il Battito, al vblank dello
+    // schermo giusto. Con le opzioni di serie EndDraw aspettava il vblank a ogni disegno, sul thread principale: misurato
+    // fino a 5,5 ms a 180 Hz, 16,6 ms sul 60/75 Hz di un amico dell'utente (messaggi lenti FluidWin.Battito e
+    // Vetro.Ridisegna aprendo la ricerca), e con due finestre di vetro nello stesso fotogramma le attese si sommavano.
+    // DWM compone comunque la finestra: niente strappi
     void creaRt() {
         ID2D1HwndRenderTarget* finestra = nullptr;
         f2d->CreateHwndRenderTarget(D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
                                         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
-                                    D2D1::HwndRenderTargetProperties(fin, D2D1::SizeU(std::max(1, W), std::max(1, H))), &finestra);
+                                    D2D1::HwndRenderTargetProperties(fin, D2D1::SizeU(std::max(1, W), std::max(1, H)), D2D1_PRESENT_OPTIONS_IMMEDIATELY), &finestra);
         rt = finestra;
         if (rt) {
             rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);   // sul vetro il ClearType farebbe aloni colorati
