@@ -3985,9 +3985,12 @@ static const UINT WM_VOLUME = WM_APP + 6, WM_PANORAMICA = WM_APP + 7, WM_RICERCA
 // scorciatoie di FluidWin (dalle impostazioni): tasti del volume, Alt+Tab (panoramica), Win+Tab (ricerca)
 static std::atomic<bool> gTastiVolume{false}, gTastoPanoramica{false}, gTastoRicerca{false}, gTastoWin{true};
 
-// Battito del thread principale: lo aggiorna un timer ogni 250 ms (e ogni fotogramma). Se e' fermo da piu' di un
-// secondo (FluidWin bloccato) l'hook non si tiene piu' i tasti: volume, Win, Alt+Tab e Alt+F4 tornano a Windows,
-// invece di essere inghiottiti e non fare nulla
+// Battito del thread principale: lo aggiornano il ciclo principale a ogni messaggio, un timer ogni 250 ms (anche nei
+// cicli dei menu e dei dialoghi) e ogni fotogramma. Prima solo timer e fotogrammi: WM_TIMER ha la precedenza piu' bassa
+// nella coda, e con il thread impegnato ma vivo (raffica di eventi) poteva arrivare tardi e il clic destro andava a
+// Windows (causa possibile, non dimostrata, del menu di Windows "ogni tanto" sul portatile lento di un amico
+// dell'utente). Se e' fermo da piu' di un secondo (FluidWin bloccato) l'hook non si tiene piu' i tasti: volume, Win,
+// Alt+Tab e Alt+F4 tornano a Windows, invece di essere inghiottiti e non fare nulla
 static std::atomic<ULONGLONG> gBattito{0};
 static bool uiViva() { return GetTickCount64() - gBattito.load() < 1000; }
 
@@ -5631,6 +5634,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (!daDisegnare()) {
             if (GetMessageW(&msg, nullptr, 0, 0) <= 0) break;
             TranslateMessage(&msg); DispatchMessageW(&msg);
+            gBattito = GetTickCount64();   // (vivo: ha appena finito un messaggio, vedi uiViva)
         }
         // durante le animazioni al massimo 3 ms di eventi per fotogramma: una raffica di eventi
         // (per esempio al ripristino di una finestra) non deve ritardare il disegno
@@ -5639,6 +5643,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             if (msg.message == WM_QUIT) { attivo = false; break; }
             const double tm = ora();
             TranslateMessage(&msg); DispatchMessageW(&msg);
+            gBattito = GetTickCount64();
             if (gLog && ora() - tm > 0.015) {
                 wchar_t k[64] = L""; if (msg.hwnd) GetClassNameW(msg.hwnd, k, 64);
                 logf("messaggio lento 0x%x (%ls, %llu): %.1f ms", msg.message, k, (unsigned long long)msg.wParam, (ora() - tm) * 1000);
