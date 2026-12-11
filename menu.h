@@ -676,6 +676,19 @@ private:
         return ora() - tAperto < ultimo + 0.8 || mPill || mBarra;
     }
 
+    // capsule e isola in un pezzo solo, per scorrere (quando: "aprendo" o "allungando")
+    int nPulsanti = 0;
+    bool pezzoSolo = false;
+    void unisciPezzi(const char* quando) {
+        disponi(nPulsanti, true); pezzoSolo = true;
+        if (registro) { char b[160]; snprintf(b, sizeof(b), "menu: %s in un pezzo solo %s (chiuso %.0f, allungato %.0f, posto %d px)", st == 2 ? "capsule" : "isola", quando, hCompatto, hPieno, hMax); registro(b); }
+    }
+    // il menu si allunga con le "altre opzioni" (freccia in fondo)
+    void allunga() {
+        espanso = true; tEsp = GetTickCount64();
+        if ((st == 2 || st == 3) && !pezzoSolo && hPieno > hMax) { unisciPezzi("allungando"); ridisegna = true; }
+    }
+
     bool creaVetro(POINT pt, bool versoAlto, int pulsanti) {
         const float d = dpi;
         etichetta.assign(voci.size(), 0.0f);
@@ -696,7 +709,12 @@ private:
         const RECT al = areaLibera(mon, mi.rcWork);
         hMax = (int)(al.bottom - al.top);
         disponi(pulsanti, false);
-        if ((st == 2 || st == 3) && hPieno > hMax) disponi(pulsanti, true);
+        // Pezzo solo (che scorre) se il menu come si apre non ci sta. Prima si guardava il menu gia' allungato con le
+        // "altre opzioni": nel menu di un file in Esplora file 674 px al 100% (369 chiuso), cioe' circa 1010 al 150%, e
+        // su un portatile 1080p al 150% col dock capsule e isola uscivano sempre in un pezzo solo, uguali alla goccia
+        // (segnalato da un amico dell'utente). Se il menu allungato non ci sta, il pezzo solo arriva quando si allunga
+        nPulsanti = pulsanti;
+        if ((st == 2 || st == 3) && hCompatto > hMax) unisciPezzi("aprendo");
         // posto sullo schermo: come nello stile 0
         H = std::min((int)std::ceil(hCompatto), hMax);
         int x = pt.x, y = versoAlto ? pt.y - H : pt.y;
@@ -1232,7 +1250,7 @@ private:
                     if (fine) return true;
                     if (st && (p.x != mouse.x || p.y != mouse.y)) { mouse = p; ridisegna = true; }   // (riflesso del vetro)
                     // sulla freccia in fondo, senza cliccare: il menu si allunga con le altre voci
-                    if (dentro && conFreccia && !espanso && p.y + scorri >= rettFreccia.top - 2 && p.y + scorri < rettFreccia.bottom + 4) { espanso = true; tEsp = GetTickCount64(); }
+                    if (dentro && conFreccia && !espanso && p.y + scorri >= rettFreccia.top - 2 && p.y + scorri < rettFreccia.bottom + 4) allunga();
                     // Mouse su un menu padre mentre questo sottomenu e' aperto (i suoi messaggi passano da questo ciclo): la
                     // sua zona blu segue subito il mouse; il sottomenu si chiude dopo ATTESA_ALTROVE_MS (controllaPadre).
                     // Prima il padre restava fermo sulla voce del sottomenu finche' questo non si chiudeva
@@ -1269,7 +1287,7 @@ private:
                 if (k == VK_DOWN && conFreccia && !espanso && sopra >= 0 && !voci[sopra].extra) {   // in fondo alle voci: si allunga
                     bool ultima = true;
                     for (int n = sopra + 1; n < (int)voci.size(); n++) if (selezionabile(n) && !voci[n].pulsante) { ultima = false; break; }
-                    if (ultima) { espanso = true; tEsp = GetTickCount64(); }
+                    if (ultima) allunga();
                 }
                 if ((k == VK_DOWN || k == VK_UP) && !voci.empty()) {
                     // senza voce scelta (menu appena aperto) Giu' parte dalla prima e Su dall'ultima: prima Su da -1
