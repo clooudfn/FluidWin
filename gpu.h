@@ -11,6 +11,7 @@
 #include <d3d11.h>
 #include <d3d10.h>
 #include <dxgi1_3.h>
+#include <vector>
 #ifdef FLUIDWIN_D3D_DEBUG
 #include <cstdio>
 #include <map>
@@ -45,6 +46,69 @@ inline const Condivisa& condivisa() {
         return c;
     }();
     return g;
+}
+
+// la scheda (LUID) di una device
+inline bool schedaDi(ID3D11Device* d, LUID& out) {
+    if (!d) return false;
+    IDXGIDevice* dd = nullptr; IDXGIAdapter* ad = nullptr; DXGI_ADAPTER_DESC ds{};
+    bool ok = SUCCEEDED(d->QueryInterface(__uuidof(IDXGIDevice), (void**)&dd)) && SUCCEEDED(dd->GetAdapter(&ad)) && SUCCEEDED(ad->GetDesc(&ds));
+    if (ok) out = ds.AdapterLuid;
+    if (ad) ad->Release();
+    if (dd) dd->Release();
+    return ok;
+}
+
+// Device sulla scheda 'l' per il dock (audit sul doppio schermo, causa A): sui portatili con due schede senza MUX il
+// monitor esterno e' collegato alla NVIDIA e lo schermo del portatile alla Intel; disegnando tutto sulla scheda
+// predefinita, cio' che stava sull'altro schermo veniva copiato da una scheda all'altra a ogni fotogramma. Se 'l' e' la
+// scheda di condivisa() torna quella. 'variante' diversa da 0 (solo prove con --prova-gpu) da' una device separata
+// anche sulla stessa scheda, per provare il passaggio su un PC con una scheda sola. Create su richiesta, mai liberate
+// (come condivisa); se la creazione non riesce torna condivisa()
+inline const Condivisa& per(const LUID& l, int variante = 0) {
+    LUID base{};
+    if (!variante && schedaDi(condivisa().dev, base) && base.LowPart == l.LowPart && base.HighPart == l.HighPart) return condivisa();
+    struct Voce { LUID l; int v; Condivisa c; };
+    static std::vector<Voce>* elenco = new std::vector<Voce>;   // (mai distrutto: le device vivono quanto FluidWin)
+    for (const Voce& x : *elenco) if (x.l.LowPart == l.LowPart && x.l.HighPart == l.HighPart && x.v == variante) return x.c.dev ? x.c : condivisa();
+    Voce n{l, variante, {}};
+    IDXGIFactory1* f = nullptr; IDXGIAdapter1* ad = nullptr;
+    if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&f))) {
+        for (UINT i = 0; !ad && f->EnumAdapters1(i, &ad) != DXGI_ERROR_NOT_FOUND; i++) {
+            DXGI_ADAPTER_DESC1 d{};
+            if (FAILED(ad->GetDesc1(&d)) || d.AdapterLuid.LowPart != l.LowPart || d.AdapterLuid.HighPart != l.HighPart || (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) { ad->Release(); ad = nullptr; }
+        }
+        f->Release();
+    }
+    // Stessa scheda fisica con un altro LUID: gli schermi virtuali e USB (Parsec, Meta, DisplayLink: driver "indiretti")
+    // compaiono come copie della scheda che li rende, con lo stesso modello e un LUID loro. Una device li' sarebbe una
+    // seconda device sulla stessa GPU, con copie in piu' invece che in meno (misurato con lo schermo virtuale di Parsec:
+    // tre voci "NVIDIA GeForce RTX 5080"). Si cambia solo per una scheda davvero diversa (Intel e NVIDIA)
+    if (ad && !variante) {
+        DXGI_ADAPTER_DESC1 d{}; ad->GetDesc1(&d);
+        IDXGIDevice* dd = nullptr; IDXGIAdapter* ab = nullptr; DXGI_ADAPTER_DESC db{};
+        if (condivisa().dev && SUCCEEDED(condivisa().dev->QueryInterface(__uuidof(IDXGIDevice), (void**)&dd)) && SUCCEEDED(dd->GetAdapter(&ab)) &&
+            SUCCEEDED(ab->GetDesc(&db)) && db.VendorId == d.VendorId && db.DeviceId == d.DeviceId && db.SubSysId == d.SubSysId && db.Revision == d.Revision) {
+            ad->Release(); ad = nullptr;
+        }
+        if (ab) ab->Release();
+        if (dd) dd->Release();
+        if (!ad) { elenco->push_back({l, variante, condivisa()}); return condivisa(); }
+    }
+    if (ad) {
+        D3D_FEATURE_LEVEL fl;
+        // (con una scheda esplicita il tipo di driver dev'essere UNKNOWN)
+        if (SUCCEEDED(D3D11CreateDevice(ad, D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                        D3D11_SDK_VERSION, &n.c.dev, &fl, &n.c.ctx))) {
+            IDXGIDevice1* d1 = nullptr;
+            if (SUCCEEDED(n.c.dev->QueryInterface(__uuidof(IDXGIDevice1), (void**)&d1))) { d1->SetMaximumFrameLatency(1); d1->Release(); }
+            ID3D10Multithread* mt = nullptr;
+            if (SUCCEEDED(n.c.ctx->QueryInterface(__uuidof(ID3D10Multithread), (void**)&mt))) { mt->SetMultithreadProtected(TRUE); mt->Release(); }
+        }
+        ad->Release();
+    }
+    elenco->push_back(n);   // (anche se non e' riuscita: non si riprova a ogni passaggio di schermo)
+    return n.c.dev ? elenco->back().c : condivisa();
 }
 
 #ifdef FLUIDWIN_D3D_DEBUG

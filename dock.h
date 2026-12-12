@@ -436,6 +436,10 @@ static void tastiWin(WORD vk) {
     SendInput(4, in, sizeof(INPUT));
 }
 
+// dialoghi dei giochi aperti (cicloDialogo, launcher.h): intanto la grafica del dock non cambia scheda video (i dialoghi
+// tengono copie di icone legate alla scheda di prima)
+inline int dialoghiAperti = 0;
+
 class Motore {
 public:
     HWND icone = nullptr, vetro = nullptr;
@@ -492,10 +496,20 @@ public:
         MONITORINFO mi{}; mi.cbSize = sizeof(mi); GetMonitorInfoW(mon, &mi);
         schermo = mi.rcMonitor;
         ::vetro::schermoDock() = schermo; sis.schermo(schermo);
-        // Misure sempre alla scala dello schermo principale, anche se il dock nasce su un altro: cosi' passa da uno
-        // schermo all'altro subito, senza ricreare niente. Prima si faceva con la scala del suo schermo e ogni
-        // passaggio a uno con un'altra scala riavviava FluidWin (2 s senza dock, con la barra di Windows che ricompariva)
-        dpi = ::vetro::dpiMonitor(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY));
+        // Misure alla scala dello schermo dove il dock nasce (quello dell'ultima volta): sul secondo schermo a 100% col
+        // principale a 125% il dock era piu' grande del dovuto (audit sul doppio schermo, P6). Passando poi a uno con
+        // un'altra scala le misure restano queste fino al prossimo avvio, senza ricreare niente: riavviare FluidWin a
+        // ogni passaggio costava 2 s senza dock, con la barra di Windows che ricompariva
+        dpi = ::vetro::dpiMonitor(mon);
+        monitorNascita = mon;
+        gpuDock = gpuPerSchermo(mon);   // (prima del vetro liquido, che disegna sulla stessa device)
+        sfondoDock.dispositivo = gpuDock;
+        if (registro) {
+            LUID l{}; gpu::schedaDi(gpuDock.dev, l);
+            char b[128]; snprintf(b, sizeof(b), "grafica del dock all'avvio sulla scheda %08lx:%08lx%s", (unsigned long)l.HighPart, (unsigned long)l.LowPart,
+                                  gpuDock.dev == gpu::condivisa().dev ? " (quella condivisa)" : " (separata)");
+            scrivi(b);
+        }
         S = latoIcone * dpi; M = S * INGRANDITE;   // icone a riposo e ingrandite (impostazione: impostaLatoIcone)
         PAD = 8 * dpi; GAP = distanzaIcone * dpi; MARGINE = 8 * dpi;   // (GAP: impostazione, impostaDistanzaIcone)
         RAGGIO = raggio::vetro() * dpi;   // come gli angoli DWM del vetro: fondo e vetro devono coincidere
@@ -608,6 +622,7 @@ public:
 
     // true se il dock deve disegnare il prossimo fotogramma (ingrandimento, rimbalzo, etichetta in movimento)
     bool serveFotogramma() const { return attivo && !nascostoSchermoIntero && !perso && (dirty || inMovimento || pannelloDaDisegnare() || launcherDaDisegnare()); }
+    HMONITOR monitorAttuale() const { return monitor; }   // (ritmo dei fotogrammi per schermo)
 
     // Il dock va sullo schermo 'verso' (nullptr: schermi cambiati, cioe' risoluzione cambiata, monitor collegato o
     // tolto: resta su quello dov'era se c'e' ancora, altrimenti torna sul principale). Le misure restano quelle dello
@@ -620,7 +635,7 @@ public:
         }
         MONITORINFO mi{}; mi.cbSize = sizeof(mi);
         if (!GetMonitorInfoW(verso, &mi)) return;
-        // (uno schermo con un'altra scala non cambia niente: le misure restano quelle dello schermo principale)
+        // (uno schermo con un'altra scala non cambia niente: le misure restano quelle dello schermo di nascita)
         monitor = verso;
         schermo = mi.rcMonitor;
         ::vetro::schermoDock() = schermo; sis.schermo(schermo);
@@ -636,6 +651,129 @@ public:
         notch.posto(schermo, dpi);   // il notch va in alto al centro del nuovo schermo
         ricordaSchermo(schermo);
         dirty = true;
+        // il passaggio di scheda si fa all'inizio del prossimo fotogramma (o al timer), mai qui: cambiaSchermo e' chiamata
+        // anche a meta' di render, che dopo un passaggio non riuscito continuerebbe con superfici gia' tolte
+        // (revisione R20261210-201708-S1)
+        schedaDaControllare = true;
+    }
+
+    // Il dock e' su uno schermo pilotato da un'altra scheda video (portatili con Intel e NVIDIA senza MUX): la sua
+    // grafica passa su quella scheda. Con una scheda sola non succede niente. Se il passaggio non riesce, FluidWin si
+    // riavvia da capo (perso), come con la GPU persa
+    void controllaScheda() {
+        if (!attivo || !dev || perso) return;
+        if (dialoghiAperti) { schedaDaControllare = true; return; }   // (si riprova al timer, a dialogo chiuso)
+        schedaDaControllare = false;
+        const gpu::Condivisa g = gpuPerSchermo(monitor);
+        if (!g.dev || g.dev == dev) return;
+        const double t0 = ritmo::adesso();
+        const bool ok = cambiaGpu(g);
+        if (registro) {
+            LUID l{}; gpu::schedaDi(g.dev, l);
+            char b[160]; snprintf(b, sizeof(b), "grafica del dock sulla scheda %08lx:%08lx%s: %s in %.1f ms", (unsigned long)l.HighPart, (unsigned long)l.LowPart,
+                                  provaGpu == 1 ? " (prova)" : "", ok ? "ricreata" : "NON riuscita, si riavvia", (ritmo::adesso() - t0) * 1000);
+            scrivi(b);
+        }
+        if (!ok) perso = true;
+    }
+    bool schedaDaControllare = false;
+
+    // copia di una bitmap di Direct2D da un contesto a un altro (di un'altra device), passando dal processore
+    static ID2D1Bitmap1* traslocaBitmap(ID2D1DeviceContext* da, ID2D1DeviceContext* a, ID2D1Bitmap* b) {
+        const D2D1_SIZE_U s = b->GetPixelSize();
+        const D2D1_PIXEL_FORMAT pf = b->GetPixelFormat();
+        float dx = 96, dy = 96; b->GetDpi(&dx, &dy);
+        ID2D1Bitmap1 *cpu = nullptr, *out = nullptr;
+        if (!s.width || !s.height || FAILED(da->CreateBitmap(s, nullptr, 0, D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, pf, dx, dy), &cpu)) || !cpu) return nullptr;
+        if (SUCCEEDED(cpu->CopyFromBitmap(nullptr, b, nullptr))) {
+            D2D1_MAPPED_RECT m{};
+            if (SUCCEEDED(cpu->Map(D2D1_MAP_OPTIONS_READ, &m))) {
+                if (FAILED(a->CreateBitmap(s, m.bits, m.pitch, D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, pf, dx, dy), &out))) out = nullptr;
+                cpu->Unmap();
+            }
+        }
+        cpu->Release();
+        return out;
+    }
+
+    // Tutta la grafica del dock (con centro e launcher) passa sulla device g. Le icone si copiano dalla scheda di prima
+    // (niente da rileggere dalla shell); superfici, DirectComposition e vetro liquido si rifanno. Pannelli e launcher
+    // aperti si chiudono prima. false: qualcosa non e' riuscito, il chiamante fa riavviare FluidWin
+    bool cambiaGpu(const gpu::Condivisa& g) {
+        nascondiSchede(); nascondiLauncher();
+        // 1. contesto Direct2D sulla device nuova
+        IDXGIDevice1* dd = nullptr; ID2D1Device* d2n = nullptr; ID2D1DeviceContext* dcn = nullptr;
+        if (FAILED(g.dev->QueryInterface(__uuidof(IDXGIDevice1), (void**)&dd)) || !dd || FAILED(f2d->CreateDevice(dd, &d2n)) ||
+            FAILED(d2n->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dcn))) {
+            if (d2n) d2n->Release();
+            if (dd) dd->Release();
+            return false;
+        }
+        dd->Release();
+        // 2. le bitmap: ogni bitmap si copia una volta sola (alcune sono in piu' elenchi: launcher e giochi, cache delle
+        // icone delle app in background); ogni posto che la possiede prende un riferimento alla nuova e lascia la vecchia
+        std::unordered_map<ID2D1Bitmap*, ID2D1Bitmap1*> nuove;
+        int falliti = 0;   // bitmap non copiate: il passaggio non vale (R20261210-201708-S3, la cache le crederebbe gia' lette)
+        auto nuova = [&](ID2D1Bitmap* b) -> ID2D1Bitmap1* {
+            auto it = nuove.find(b);
+            if (it != nuove.end()) return it->second;
+            ID2D1Bitmap1* n = traslocaBitmap(dc, dcn, b);
+            if (!n) falliti++;
+            nuove[b] = n;
+            return n;
+        };
+        auto sposta = [&](auto*& posto) {
+            if (!posto) return;
+            ID2D1Bitmap1* n = nuova(posto);
+            if (n) n->AddRef();
+            posto->Release();
+            posto = n;
+        };
+        for (auto& v : voci) sposta(v.icona);
+        for (auto& [k, b] : iconeN) sposta(b);
+        for (auto& [k, b] : cacheIcone) sposta(b);
+        for (auto& a : appSfondo) if (a.icona) a.icona = nuova(a.icona);   // (non possiede: e' la stessa di cacheIcone)
+        for (auto& [k, b] : immaginiAppunti) sposta(b);
+        for (auto& a : tutteApp) sposta(a.icona);
+        for (auto& a : tuttiGiochi) sposta(a.icona);
+        for (auto& [k, b] : iconeFile) sposta(b);
+        size_t copiate = 0;
+        for (auto& [o, n] : nuove) if (n) { n->Release(); copiate++; }   // (restano i riferimenti dei posti)
+        // 3. cio' che si rifa' da solo al prossimo disegno
+        if (bTesta) { bTesta->Release(); bTesta = nullptr; }
+        versioneTesta = 0xFFFFFFFF;
+        fotoOndaDock.Reset(); fotoRotazione.Reset(); ondaPresa.Reset();
+        // 4. superfici e DirectComposition della device di prima (un HWND ha un solo bersaglio di DirectComposition:
+        // quelli vecchi vanno tolti prima di crearne di nuovi)
+        if (dc) dc->SetTarget(nullptr);
+        for (ID2D1Bitmap1** b : {&bersaglio, &bersaglioP, &bersaglioL}) if (*b) { (*b)->Release(); *b = nullptr; }
+        if (pennello) { pennello->Release(); pennello = nullptr; }
+        for (IDCompositionVisual* v : {visual, visualP, visualL}) if (v) v->SetContent(nullptr);
+        for (IDCompositionTarget** t : {&target, &targetP, &targetL}) if (*t) { (*t)->SetRoot(nullptr); (*t)->Release(); *t = nullptr; }
+        for (IDCompositionVisual** v : {&visual, &visualP, &visualL}) if (*v) { (*v)->Release(); *v = nullptr; }
+        for (IDCompositionEffectGroup** e : {&effettoP, &effettoL}) if (*e) { (*e)->Release(); *e = nullptr; }
+        if (dcomp) { dcomp->Commit(); dcomp->Release(); dcomp = nullptr; }
+        for (IDXGISwapChain1** s : {&sc, &scP, &scL}) if (*s) { (*s)->Release(); *s = nullptr; }
+        if (dc) { dc->Release(); dc = nullptr; }
+        if (d2dev) { d2dev->Release(); d2dev = nullptr; }
+        if (ctx) { ctx->Flush(); ctx->Release(); }
+        if (dev) dev->Release();
+        // 5. tutto sulla device nuova
+        gpuDock = g;
+        dev = g.dev; ctx = g.ctx; dev->AddRef(); ctx->AddRef();
+        d2dev = d2n; dc = dcn;
+        if (!superficiDock() || !superficiePannello() || !superficieLauncher()) return false;
+        if (vetroComposto) {
+            sfondoDock.chiudi();
+            sfondoDock.dispositivo = g;
+            if (!sfondoDock.avvia(vetro)) { scrivi("vetro del dock: composizione non riuscita sulla scheda nuova"); return false; }
+        } else sfondoDock.dispositivo = g;
+        rettVetro = RECT{};
+        regioneDock = regioneEtichetta = RECT{};
+        dirty = true; pDirty = true; lDirty = true;
+        if (registro) { char b[96]; snprintf(b, sizeof(b), "grafica del dock: %zu bitmap copiate sulla scheda nuova", copiate); scrivi(b); }
+        if (falliti) { char b[96]; snprintf(b, sizeof(b), "grafica del dock: %d bitmap non copiate", falliti); scrivi(b); return false; }
+        return true;
     }
 
     // superficie della finestra delle icone a una misura nuova (schermo di un'altra larghezza, icone di un'altra misura)
@@ -676,10 +814,14 @@ public:
     bool gpuPersa() { if (!perso && dev && dev->GetDeviceRemovedReason() != S_OK) perso = true; return perso; }
     void controllaGpu(HRESULT hr) {
         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == (HRESULT)D2DERR_RECREATE_TARGET) perso = true;
+        // una risorsa della scheda di prima rimasta dopo un cambio di scheda (cambiaGpu): FluidWin si riavvia da capo
+        // come con la GPU persa, invece di disegnare a vuoto
+        if (hr == (HRESULT)D2DERR_WRONG_RESOURCE_DOMAIN) { if (!perso) scrivi("risorsa della scheda video di prima: si riavvia"); perso = true; }
     }
 
     // Disegna un fotogramma per l'istante t; vsync = attende il vblank (se nessun altro lo fa)
     void disegna(double t, bool vsync) {
+        if (schedaDaControllare && attivo && !perso && !dialoghiAperti) controllaScheda();   // (fuori dal disegno: vedi cambiaSchermo)
         if (!attivo || nascostoSchermoIntero || perso) return;
         if (presaDock) aggiornaPresa();
         if (fotoRotazione) {
@@ -707,6 +849,7 @@ public:
     // ogni 500 ms (timer di FluidWin)
     void timer() {
         Cronometro cr(this, "timer del dock");
+        if (schedaDaControllare && !dialoghiAperti) controllaScheda();   // (dock fermo, senza fotogrammi, o dialogo appena chiuso)
         // fissate cambiate (o un minuto passato): la lettura parte da qui anche se nessuna finestra si muove. Ogni 2 s:
         // il controllo costa ~50 microsecondi (misurato), e un collegamento nuovo compare comunque entro 2 s
         if (giroFissate++ % 4 == 0) controllaFissate(false);
@@ -1051,7 +1194,9 @@ public:
     }
     // scala con cui e' fatto il dock e quella di adesso del suo schermo (cambiata dalle Impostazioni: si riparte)
     // (il dock e' fatto alla scala dello schermo principale, su qualsiasi schermo stia)
-    bool scalaCambiata() const { return attivo && std::fabs(::vetro::dpiMonitor(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY)) - dpi) > 0.01f; }
+    // la scala dello schermo da cui il dock ha preso le misure e' cambiata (finche' il dock e' ancora li')
+    bool scalaCambiata() const { return attivo && monitor == monitorNascita && std::fabs(::vetro::dpiMonitor(monitor) - dpi) > 0.01f; }
+    HMONITOR monitorNascita = nullptr;
     // numeri delle notifiche per app (dal banner, ogni secondo e mezzo): si ridisegna solo se cambiano
     void numeriNotificheNuovi(const std::unordered_map<std::wstring, int>& c) { if (c != numeriNotifiche) { numeriNotifiche = c; dirty = true; } }   // volume e notifiche li mostra il notch (fluidwin.cpp)
 
@@ -1499,6 +1644,10 @@ private:
     IDWriteFactory* fdw = nullptr; IDWriteTextFormat *testo = nullptr, *fmtOra = nullptr, *fmtData = nullptr;
     ID2D1SolidColorBrush* pennello = nullptr;
     ID2D1StrokeStyle* tratto = nullptr;   // estremi arrotondati, per i simboli
+    gpu::Condivisa gpuDock{};             // device del dock: sulla scheda che pilota il suo schermo (gpu::per)
+public:
+    int provaGpu = 0;   // 0 device condivisa; 1 --prova-gpu con --log; 2 --gpu-per-schermo (vedi gpuPerSchermo)
+private:
 
     // tema chiaro/scuro: dal registro al massimo 4 volte al secondo (prima lo si leggeva a ogni fotogramma)
     static bool temaScuro(bool rileggi = false) {
@@ -1556,14 +1705,25 @@ private:
         return v;
     }
 
-    bool grafica() {
-        // la device di Direct3D condivisa con genio e gelatina (gpu.h): una sola per tutto FluidWin
-        dev = gpu::condivisa().dev; ctx = gpu::condivisa().ctx;
-        if (!dev) return false;
-        dev->AddRef(); ctx->AddRef();
-        // Ogni passo puo' fallire: un errore da' false (FluidWin va avanti senza dock), mai un puntatore nullo usato
-        // alla riga dopo (audit FW-AUDIT-004). Gli oggetti locali si rilasciano qui; quelli nei membri restano fino
-        // all'uscita (succede una volta, all'avvio)
+    // Device per lo schermo m. Di serie quella condivisa (scheda predefinita): misurato sul portatile Intel + NVIDIA
+    // senza MUX dell'audit, il dock disegnato sulla NVIDIA per il monitor esterno andava a 26 fotogrammi al secondo su
+    // 75 e rallentava tutto il ciclo (anche le animazioni sul portatile), come la 1.6.0 con la NVIDIA forzata: li' DWM
+    // compone sulla Intel, e la copia dalla NVIDIA costa piu' di quella che si voleva evitare. Con --gpu-per-schermo
+    // (provaGpu 2) la scheda che pilota lo schermo, per confrontare; con --prova-gpu e --log (1) una device separata
+    // sugli schermi non principali anche con una scheda sola
+    gpu::Condivisa gpuPerSchermo(HMONITOR m) const {
+        if (!provaGpu) return gpu::condivisa();
+        LUID l{};
+        if (!ritmo::schedaDi(m, l)) return gpu::condivisa();
+        MONITORINFO mi{}; mi.cbSize = sizeof(mi); GetMonitorInfoW(m, &mi);
+        const int variante = (provaGpu == 1 && !(mi.dwFlags & MONITORINFOF_PRIMARY)) ? 1 : 0;
+        return gpu::per(l, variante);
+    }
+
+    // superficie del dock, DirectComposition e contesto Direct2D sulla device 'dev' (all'avvio e cambiando scheda)
+    bool superficiDock() {
+        // Ogni passo puo' fallire: un errore da' false, mai un puntatore nullo usato alla riga dopo (audit
+        // FW-AUDIT-004). Gli oggetti locali si rilasciano qui
         IDXGIDevice1* dd = nullptr;
         if (FAILED(dev->QueryInterface(__uuidof(IDXGIDevice1), (void**)&dd)) || !dd) return false;
         dd->SetMaximumFrameLatency(1);
@@ -1578,14 +1738,11 @@ private:
         if (FAILED(hsc) || FAILED(DCompositionCreateDevice(dd, __uuidof(IDCompositionDevice), (void**)&dcomp))) { dd->Release(); return false; }
         if (FAILED(dcomp->CreateTargetForHwnd(icone, TRUE, &target)) || FAILED(dcomp->CreateVisual(&visual))) { dd->Release(); return false; }
         visual->SetContent(sc); target->SetRoot(visual); dcomp->Commit();
-
-        D2D1_FACTORY_OPTIONS fo{};
-        if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &fo, (void**)&f2d))) { dd->Release(); return false; }
-        creaLogoControllo();
-        creaGeometrieSimboli();
-        const HRESULT hd2 = f2d->CreateDevice(dd, &d2dev);
+        if (!d2dev) {   // (cambiando scheda il contesto nuovo c'e' gia': le icone ci sono state copiate sopra)
+            const HRESULT hd2 = f2d->CreateDevice(dd, &d2dev);
+            if (FAILED(hd2) || FAILED(d2dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc))) { dd->Release(); return false; }
+        }
         dd->Release();
-        if (FAILED(hd2) || FAILED(d2dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc))) return false;
         IDXGISurface* sup = nullptr;
         if (FAILED(sc->GetBuffer(0, __uuidof(IDXGISurface), (void**)&sup)) || !sup) return false;
         D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
@@ -1593,7 +1750,20 @@ private:
         const HRESULT hbm = dc->CreateBitmapFromDxgiSurface(sup, &bp, &bersaglio); sup->Release();
         if (FAILED(hbm)) return false;
         dc->SetTarget(bersaglio);
-        if (FAILED(dc->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &pennello))) return false;
+        return SUCCEEDED(dc->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &pennello));
+    }
+
+    bool grafica() {
+        // la device della scheda che pilota lo schermo del dock (gpu::per; con una scheda sola e' quella condivisa con
+        // genio e gelatina, gpu.h)
+        dev = gpuDock.dev ? gpuDock.dev : gpu::condivisa().dev; ctx = gpuDock.dev ? gpuDock.ctx : gpu::condivisa().ctx;
+        if (!dev) return false;
+        dev->AddRef(); ctx->AddRef();
+        D2D1_FACTORY_OPTIONS fo{};
+        if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &fo, (void**)&f2d))) return false;
+        creaLogoControllo();
+        creaGeometrieSimboli();
+        if (!superficiDock()) return false;
         if (FAILED(f2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
                                                                       D2D1_LINE_JOIN_ROUND), nullptr, 0, &tratto))) return false;
 
@@ -3848,6 +4018,7 @@ private:
     bool pannelloDaDisegnare() const;
 
     bool creaPannello(HINSTANCE inst);
+    bool superficiePannello();   // swap chain, DirectComposition e bersaglio del centro sulla device del dock
 
     void apriPannello(int tipo);
 
@@ -4492,6 +4663,7 @@ private:
     bool launcherDaDisegnare() const;
 
     bool creaLauncher(HINSTANCE inst);
+    bool superficieLauncher();   // come superficiePannello, per il launcher
 
     static bool appUtile(const std::wstring& nome, const std::wstring& par);
 
@@ -4551,6 +4723,8 @@ public:
     void volumeTasto(int verso, float& livello, bool& silenzio);
 
     std::vector<std::pair<std::wstring, std::wstring>> elencoApp();
+    std::vector<std::pair<std::wstring, std::wstring>> elencoAppLetto() const;
+    void (*appRilette)() = nullptr;   // l'elenco delle app e' stato riletto (la ricerca aperta si aggiorna)
 
     D2D1_RECT_F rettCentro() const;
     RECT rettIsolaSchermo() const;

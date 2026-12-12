@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <atomic>
 #include <tlhelp32.h>
+#include "ritmo.h"
 #include "genio.h"
 #include "viva.h"
 #include <memory>
@@ -702,6 +703,25 @@ static void rinascondiBarreWindows() {
         while ((t = FindWindowExW(nullptr, t, cls, nullptr)))
             if (IsWindowVisible(t)) { ShowWindowAsync(t, SW_HIDE); logf("barra di Windows visibile senza evento (%ls %p): rinascosta", cls, t); }
     }
+}
+
+// Controllo ogni mezzo secondo: le finestre di FluidWin ridotte a icona da un altro programma (strumenti di cattura,
+// "Mostra desktop" di terzi, macro) tornano com'erano. Prima restavano ridotte, a 160x28 in basso, e il dock e il genio
+// non funzionavano piu' fino al riavvio (audit sul doppio schermo, P9). Solo le finestre del thread principale (tutte
+// quelle di FluidWin che restano a schermo); SW_SHOWNOACTIVATE le rimette dov'erano senza rubare il primo piano
+static void rimettiFinestreRidotte() {
+    EnumThreadWindows(GetCurrentThreadId(), [](HWND h, LPARAM) -> BOOL {
+        // (solo finestre visibili e con classe di FluidWin: una ridotta e poi nascosta resta WS_MINIMIZE e SW_SHOWNOACTIVATE
+        // la rimostrerebbe; una finestra di una estensione della shell sul thread principale non va toccata. Revisione
+        // indipendente prima della 1.6.1)
+        if (h != gMessaggi && IsIconic(h) && IsWindowVisible(h)) {
+            wchar_t c[64] = L""; GetClassNameW(h, c, 64);
+            if (wcsncmp(c, L"FluidWin", 8) != 0) return TRUE;
+            ShowWindowAsync(h, SW_SHOWNOACTIVATE);
+            logf("finestra di FluidWin ridotta a icona da fuori (%ls %p): rimessa", c, (void*)h);
+        }
+        return TRUE;
+    }, 0);
 }
 
 // Usata dal guardiano e all'avvio: rimette a posto qualsiasi finestra lasciata nascosta o senza animazioni
@@ -3976,9 +3996,12 @@ static const ULONG_PTR NEXUS_RICERCA_MAGIC = 0x4E585351;   // "NXSQ"
 // scorciatoie di FluidWin (dalle impostazioni): tasti del volume, Alt+Tab (panoramica), Win+Tab (ricerca)
 static std::atomic<bool> gTastiVolume{false}, gTastoPanoramica{false}, gTastoRicerca{false}, gTastoWin{true};
 
-// Battito del thread principale: lo aggiorna un timer ogni 250 ms (e ogni fotogramma). Se e' fermo da piu' di un
-// secondo (FluidWin bloccato) l'hook non si tiene piu' i tasti: volume, Win, Alt+Tab e Alt+F4 tornano a Windows,
-// invece di essere inghiottiti e non fare nulla
+// Battito del thread principale: lo aggiornano il ciclo principale a ogni messaggio, un timer ogni 250 ms (anche nei
+// cicli dei menu e dei dialoghi) e ogni fotogramma. Prima solo timer e fotogrammi: WM_TIMER ha la precedenza piu' bassa
+// nella coda, e con il thread impegnato ma vivo (raffica di eventi) poteva arrivare tardi e il clic destro andava a
+// Windows (causa possibile, non dimostrata, del menu di Windows "ogni tanto" sul portatile lento di un amico
+// dell'utente). Se e' fermo da piu' di un secondo (FluidWin bloccato) l'hook non si tiene piu' i tasti: volume, Win,
+// Alt+Tab e Alt+F4 tornano a Windows, invece di essere inghiottiti e non fare nulla
 static std::atomic<ULONGLONG> gBattito{0};
 static bool uiViva() { return GetTickCount64() - gBattito.load() < 1000; }
 
@@ -4689,6 +4712,7 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         case WM_DISPLAYCHANGE:
             aggiornaOrigine(); if (gGenioOk) gGenio.aggiornaSchermo();
+            ritmo::rileggi();   // (frequenze e uscite degli schermi: ne e' arrivato o andato uno, o e' cambiata una frequenza)
             SetTimer(h, 12, 800, nullptr);   // la scala nuova si legge quando Windows ha finito di cambiarla
             return 0;
         // un programma chiede a FluidWin di chiudersi (per esempio taskkill senza /F): uscita pulita, come da "Esci"
@@ -4968,6 +4992,7 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             controllaPrimoPiano();
             controllaGuardiano();
+            rimettiFinestreRidotte();
             std::erase_if(gApertureComposte, [](const auto& p) { return p.second.apparsa < 0 && ora() - p.second.sfondo->t > 3.0; });
             if (gDockOk) {
                 rinascondiBarreWindows();
@@ -5304,14 +5329,69 @@ static void aspettaComposizione() {
     else Sleep((DWORD)(attesa * 1000) + 1);
 }
 
+// Lo schermo dove si anima adesso: la finestra della prima animazione (genio), altrimenti quella di una chiusura, di
+// un'apertura o di una gelatina, altrimenti il dock, altrimenti il mouse. Prima chiusure, aperture e gelatine non
+// contavano: una chiusura sul principale a 165 Hz mentre il mouse o il dock erano sul secondario a 75 Hz andava al
+// ritmo del secondario (Codex R20261211-215626-S1)
+static bool rettDiAltreAnimazioni(RECT& r) {
+    for (const auto& c : gChiusure) if (c.t0 >= 0) { r = c.da; return true; }
+    for (const auto& [h, a] : gApertureComposte) if (a.apparsa >= 0) { r = a.finestra; return true; }
+    for (const auto& a : gAperture) if (IsWindow(a.hwnd) && GetWindowRect(a.hwnd, &r)) return true;
+    for (const auto& g : gGelatine) if (IsWindow(g.hwnd) && GetWindowRect(g.hwnd, &r)) return true;
+    return false;
+}
+static HMONITOR monitorDelRitmo() {
+    // (col genio 'attuale' non si aggiorna e al ripristino restava vuoto: si guardano partenza e arrivo)
+    if (!gAnim.empty()) {
+        const Anim& a = gAnim.front();
+        const HMONITOR md = MonitorFromRect(&a.da, MONITOR_DEFAULTTONEAREST), ma = MonitorFromRect(&a.a, MONITOR_DEFAULTTONEAREST);
+        if (md == ma) return md;
+        if (a.tipo == Tipo::Riduci || a.tipo == Tipo::Ripristina) {
+            // Genio fra due schermi (finestra sul portatile, dock sul Philips): il ritmo e' quello dello schermo dove il
+            // genio sta in quel momento. Prima l'unione dei due rettangoli dava spesso lo schermo lento, e il genio sul
+            // portatile a 165 Hz faceva passi da 13 ms (prova sul PC dell'amico). La finestra e' il rettangolo piu'
+            // grande (l'altro e' l'icona del dock); pGenio va da 0 (finestra) a 1 (icona)
+            const auto area = [](const RECT& r) { return (double)(r.right - r.left) * (r.bottom - r.top); };
+            const bool daFinestra = area(a.da) >= area(a.a);
+            return (a.pGenio > 0.75) == daFinestra ? ma : md;
+        }
+        RECT u{}; UnionRect(&u, &a.da, &a.a); return MonitorFromRect(&u, MONITOR_DEFAULTTONEAREST);
+    }
+    { RECT r{}; if (rettDiAltreAnimazioni(r)) return MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST); }
+    if (gDockOk && gDock.serveFotogramma() && gDock.monitorAttuale()) return gDock.monitorAttuale();
+    POINT p{}; GetCursorPos(&p);
+    return MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+}
+
 static void unFotogramma() {
     gBattito = GetTickCount64();
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-    const double t = tempoProssimoFotogramma();
-    if (!gAnim.empty() || !gGelatine.empty() || !gAperture.empty() || apertureComposteAttive() || chiusureAttive() || copertureAttive() || cambioDesktopAttivo() || overlayDaSvuotare()) passo(t);
-    // il ritmo lo da' una sola attesa del vblank per fotogramma: il genio se e' a schermo, altrimenti il dock,
-    // altrimenti DwmFlush
-    bool atteso = gGenio.visibile && !gGenio.perso;
+    const bool animazioni = !gAnim.empty() || !gGelatine.empty() || !gAperture.empty() || apertureComposteAttive() || chiusureAttive() || copertureAttive() || cambioDesktopAttivo() || overlayDaSvuotare();
+    // Schermo piu' lento dell'orologio di DWM (75 Hz col principale a 165 Hz): il ritmo lo da' il vblank di quello
+    // schermo e si presenta senza aspettare DWM. Prima si disegnava a 165 fotogrammi al secondo anche li', e l'istante
+    // di ogni fotogramma era quello del principale: movimento a strappi irregolari (audit sul doppio schermo, P1)
+    const HMONITOR mr = monitorDelRitmo();
+    double perLento = 0;
+    const bool lento = ritmo::piuLento(mr, &perLento) && ritmo::aspettaVBlank(mr);
+    static bool lentoPrima = false;
+    if (lento != lentoPrima) { lentoPrima = lento; logf("ritmo: %s", lento ? "schermo piu' lento di DWM, si aspetta il suo vblank" : "orologio di DWM"); if (lento) logf("ritmo: schermo a %.1f Hz, DWM a %.1f Hz", 1.0 / perLento, ritmo::periodoDwm() > 0 ? 1.0 / ritmo::periodoDwm() : 0.0); }
+    gGenio.intervallo = lento ? 0 : 1;
+    // istante del fotogramma: con lo schermo lento il suo prossimo vblank (appena passato quello atteso)
+    double t = lento ? ora() + perLento : tempoProssimoFotogramma();
+    // Lo stesso istante di quello appena disegnato (il ciclo e' tornato qui prima del vblank, perche' il Present(1) del
+    // genio non aveva aspettato): quel fotogramma si salta, senza disegnare ne' presentare, e si aspetta solo il vblank,
+    // dopo il quale l'istante e' quello nuovo. Prima si disegnava due volte lo stesso istante (P8 dell'audit, il genio
+    // esitava); la prima correzione aspettava la composizione e poi disegnava e presentava, e il Present(1) poteva
+    // aspettare ancora: passi da 12 ms sul portatile a 165 Hz dell'amico. (Idea della prova sul suo PC.) Solo con
+    // animazioni di finestre: col solo dock il salto costava un fotogramma su cinque (portatile a 165 Hz: 132 fps invece
+    // di 165, prova 3 dell'amico), e li' un istante ripetuto non si vede (il dock segue il mouse, non una curva nel tempo)
+    static double ultimoT = -1;
+    if (!lento && animazioni && t <= ultimoT + 0.0005) { aspettaComposizione(); return; }
+    ultimoT = t;
+    if (animazioni) passo(t);
+    // il ritmo lo da' una sola attesa del vblank per fotogramma: lo schermo lento (gia' fatta), il genio se e' a
+    // schermo, altrimenti il dock, altrimenti DwmFlush
+    bool atteso = lento || (gGenio.visibile && !gGenio.perso);
     if (gDockOk && gDock.serveFotogramma()) { gDock.disegna(t, !atteso); atteso = true; }
     if (!atteso) aspettaComposizione();
     if (!daDisegnare()) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
@@ -5328,6 +5408,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     int argc; wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     bool riavviato = false, vuoleLog = false;
+    bool provaGpu = false;
+    bool gpuSchermo = false;
     HANDLE prima = nullptr;   // il FluidWin di prima in un riavvio (--dopo): finche' vive il suo "pronto" non conta
     std::wstring versioneFinta;   // --versione-finta x.y.z (solo con --log): per provare l'avviso degli aggiornamenti
     for (int i = 1; argv && i < argc; i++) {
@@ -5351,6 +5433,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (!wcscmp(argv[i], L"--nexus")) gNexusMode = true;
         if (!wcscmp(argv[i], L"--no-guardiano")) gNoGuardiano = true;
         if (!wcscmp(argv[i], L"--versione-finta") && i + 1 < argc) versioneFinta = argv[i + 1];
+        if (!wcscmp(argv[i], L"--prova-gpu")) provaGpu = true;   // (solo con --log: vedi dock::Motore::provaGpu)
+        if (!wcscmp(argv[i], L"--gpu-per-schermo")) gpuSchermo = true;   // (dock sulla scheda del suo schermo: vedi dock::Motore::gpuPerSchermo)
     }
     if (argv) LocalFree(argv);
 
@@ -5474,6 +5558,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     gRicerca.apriImpostazioni = [] { apriImpostazioni(false); };   // (dalla ricerca: crescono dal centro dello schermo)
     gRicerca.conOnda = []() { return gMovimento && impostazioni::valori().onda; };
     gRicerca.registro = [](const char* s) { logf("%s", s); };
+    gDock.appRilette = [] { gRicerca.appNuove(gDock.elencoAppLetto()); };
     gBanner.isola = []() { return gDockOk ? gDock.rettIsolaSchermo() : vetro::areaPrincipale(true); };
     gBanner.silenzio = []() { return schermoInteroAttivo() || comodita::silenzio(); };   // anche con Non disturbare
     // le notifiche escono dal notch (se si vede; altrimenti il banner di vetro)
@@ -5568,6 +5653,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     dock::animazioniDialogo = daDisegnare;   // (dialoghi dei giochi: stesso schema)
     dock::passoDialogo = unFotogramma;
     if (gLog) menu::registro = [](const char* s) { logf("%s", s); };
+    if (gLog) ritmo::registro = [](const char* s) { logf("%s", s); };
+    ritmo::rileggi();   // (schermi, frequenze e schede: una riga per schermo nel registro)
+    // la scheda su cui disegna FluidWin (con due schede, uno schermo collegato all'altra riceve copie: audit, P3 e P11)
+    if (gLog && gpu::condivisa().dev) {
+        IDXGIDevice* dd = nullptr; IDXGIAdapter* ad = nullptr; DXGI_ADAPTER_DESC ds{};
+        if (SUCCEEDED(gpu::condivisa().dev->QueryInterface(IID_PPV_ARGS(&dd))) && SUCCEEDED(dd->GetAdapter(&ad)) && SUCCEEDED(ad->GetDesc(&ds)))
+            logf("ritmo: FluidWin disegna con %ls", ds.Description);
+        if (ad) ad->Release();
+        if (dd) dd->Release();
+    }
     menu::fasciaDock = [](HMONITOR m) { return gDockOk ? gDock.fasciaSu(m) : RECT{}; };   // (i menu lunghi restano fuori dal dock, su ogni lato)
 
     // ciclo principale: messaggi quando non c'e' niente da animare, un passo per fotogramma del compositore quando si anima
@@ -5577,6 +5672,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (!daDisegnare()) {
             if (GetMessageW(&msg, nullptr, 0, 0) <= 0) break;
             TranslateMessage(&msg); DispatchMessageW(&msg);
+            gBattito = GetTickCount64();   // (vivo: ha appena finito un messaggio, vedi uiViva)
         }
         // durante le animazioni al massimo 3 ms di eventi per fotogramma: una raffica di eventi
         // (per esempio al ripristino di una finestra) non deve ritardare il disegno
@@ -5585,6 +5681,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             if (msg.message == WM_QUIT) { attivo = false; break; }
             const double tm = ora();
             TranslateMessage(&msg); DispatchMessageW(&msg);
+            gBattito = GetTickCount64();
             if (gLog && ora() - tm > 0.015) {
                 wchar_t k[64] = L""; if (msg.hwnd) GetClassNameW(msg.hwnd, k, 64);
                 logf("messaggio lento 0x%x (%ls, %llu): %.1f ms", msg.message, k, (unsigned long long)msg.wParam, (ora() - tm) * 1000);

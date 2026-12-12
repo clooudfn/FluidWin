@@ -17,7 +17,7 @@ FluidWin è un'app gratuita e open source che si sovrappone al desktop di Window
 
 Portatile · Nessun diritto di amministratore · Nessuna modifica ai file di sistema di Windows
 
-[Come provarlo](#come-provarlo) · [Come chiuderlo](#come-chiuderlo) · [Novità della 1.6.0](#novità-della-160)
+[Come provarlo](#come-provarlo) · [Come chiuderlo](#come-chiuderlo) · [Novità della 1.6.1](#novità-della-161)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Una finestra si minimizza nel dock e poi ne riemerge">
@@ -106,18 +106,15 @@ Puoi attivare o disattivare ogni funzione dalle impostazioni, suddivise in sempl
 
 …e molto altro.
 
-## Novità della 1.6.0
+## Novità della 1.6.1
 
-Soprattutto correzioni e rifiniture, più una libreria di giochi e nuovi stili per menu e anteprime.
+Correzioni per chi usa due schermi con frequenze diverse e per i portatili poco potenti.
 
-- **Libreria di giochi** (PR #25 di @CJKaufman): una vista Giochi che trova i titoli di Steam, Epic, GOG, Xbox, EA app, Ubisoft e Battle.net con le loro copertine. Il pulsante nel dock è disattivato di default; puoi abilitarlo in Impostazioni > **Giochi**.
-- **Rilevamento migliore dei giochi a schermo intero** (dalla PR #34 di @CJKaufman): FluidWin riconosce le finestre di Unreal, Unity, Source e altri motori, oltre ai giochi della tua libreria, così il dock non intralcia.
-- **Il notch si fa da parte** (#57): quando sotto c'è una finestra, si stringe fino a diventare una linea sottile, così puoi vedere e cliccare le schede del browser. Tieni il puntatore sul bordo superiore per riaprirlo.
-- **Menu e anteprime in vetro liquido**: nuovi stili per il menu del tasto destro (Droplet, Capsules, Island) e per le anteprime delle finestre nel dock (Pedestal, Fan, List), in Impostazioni > Generale.
-- **Orologio a 12 ore** (#60).
-- **Chiusura delle app in background dal centro di controllo**: prima prova **Chiudi**, poi **Uscita forzata** se l'app non risponde.
-- **Correzioni**: un'app spostata in una nuova cartella dopo un aggiornamento si può aggiungere di nuovo al dock (#61); i testi in caratteri latini non si invertono più in arabo; trascinare un file fuori dalla pila dei Download non blocca più FluidWin; riusare una voce della cronologia degli appunti non la copia di nuovo; gli elementi in vetro vengono ridisegnati dopo un ripristino del driver grafico; e tante piccole correzioni emerse da una revisione approfondita del codice.
-- **Turco**: ritoccate due stringhe e aggiornato il README turco (PR #52 di @bugycugy).
+- **Due schermi, più fluidi**: animazioni, dock e onda della ricerca seguono la frequenza dello schermo su cui si trovano, così un monitor a 75 Hz accanto a un portatile a 165 Hz non va più a scatti. Una finestra che si riduce da uno schermo verso il dock sull'altro tiene il ritmo dello schermo che sta attraversando.
+- **Menu Capsules e Island sugli schermi piccoli**: sui portatili con la scala alta i menu del tasto destro ricadevano nell'aspetto Droplet. Ora mantengono lo stile che hai scelto e diventano un pezzo unico solo se il menu allungato non ci sta.
+- **Menu più reattivi**: il mouse non resta più indietro fino a un secondo mentre si apre un menu di vetro.
+- **Finestre di vetro più leggere**: ricerca, centro di controllo e impostazioni non aspettano più lo schermo a ogni ridisegno.
+- **App appena installate**: compaiono nella ricerca e nell'elenco delle app senza riavviare FluidWin.
 
 ## Scorciatoie da tastiera
 

@@ -17,7 +17,7 @@ FluidWin ist eine kostenlose Open-Source-Erweiterung für den Desktop. Sie gesta
 
 Portabel · Keine Administratorrechte nötig · Keine Änderungen an Windows-Systemdateien
 
-[So probierst du FluidWin aus](#so-probierst-du-fluidwin-aus) · [So beendest du FluidWin](#so-beendest-du-fluidwin) · [Neu in 1.6.0](#neu-in-160)
+[So probierst du FluidWin aus](#so-probierst-du-fluidwin-aus) · [So beendest du FluidWin](#so-beendest-du-fluidwin) · [Neu in 1.6.1](#neu-in-161)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Ein Fenster minimiert sich ins Dock und kommt wieder daraus hervor">
@@ -141,29 +141,15 @@ FluidWin-Hintergrundbilder auswählen.
 
 … und vieles mehr.
 
-## Neu in 1.6.0
+## Neu in 1.6.1
 
-Vor allem Fehlerbehebungen und Feinschliff, dazu eine Spielebibliothek und neue Designs für Menüs und Vorschauen.
+Fehlerbehebungen für zwei Bildschirme mit unterschiedlicher Bildwiederholrate und für leistungsschwache Laptops.
 
-- **Spielebibliothek** (PR #25 von @CJKaufman): Eine Spieleansicht findet deine Spiele von Steam, Epic, GOG, Xbox,
-  EA app, Ubisoft und Battle.net samt Covergrafiken. Unter **Einstellungen > Spiele** kannst du ihr Dock-Symbol
-  einschalten. Standardmäßig ist es deaktiviert.
-- **Bessere Erkennung von Spielen im Vollbild** (aus PR #34 von @CJKaufman): FluidWin erkennt Fenster von Unreal,
-  Unity, Source und anderen Engines sowie Spiele aus deiner Bibliothek, damit das Dock ihnen nicht im Weg steht.
-- **Die Notch macht Platz** (#57): Wenn ein App-Fenster unter ihr liegt, schrumpft sie zu einer schmalen Linie.
-  So kannst du die Browser-Tabs darunter sehen und anklicken. Halte den Mauszeiger am oberen Bildschirmrand,
-  um die Notch zu öffnen.
-- **Menüs und Vorschauen im Liquid-Glass-Stil:** Unter **Einstellungen > Allgemein** gibt es neue Stile für
-  Kontextmenüs (Droplet, Capsules, Island) und für die Fenstervorschauen im Dock (Pedestal, Fan, List).
-- **12-Stunden-Uhr** (#60).
-- **Hintergrund-Apps** lassen sich im Kontrollzentrum **schließen**. Versuche es zuerst mit dem normalen Schließen.
-  Reagiert die App nicht, kannst du das Beenden erzwingen.
-- **Fehlerbehebungen:** Apps, die nach einem Update in einem neuen Ordner liegen, lassen sich wieder zum Dock
-  hinzufügen (#61). Lateinischer Text wird auf Arabisch nicht mehr rückwärts angezeigt. Das Herausziehen einer
-  Datei aus dem Downloads-Stapel lässt FluidWin nicht mehr einfrieren. Der Zwischenablageverlauf kopiert einen
-  Eintrag beim Wiederverwenden nicht erneut. Fenster mit Glasoptik werden nach einem Reset des Grafiktreibers neu
-  gezeichnet. Dazu kommen viele kleine Korrekturen aus einer gründlichen Codeprüfung.
-- **Türkisch:** Zwei Texte wurden verbessert und die türkische README aktualisiert (PR #52 von @bugycugy).
+- **Zwei Bildschirme, flüssiger:** Animationen, das Dock und die Welle der Suche folgen jetzt der Bildwiederholrate des Bildschirms, auf dem sie gerade sind. Ein 75-Hz-Monitor neben einem 165-Hz-Laptop ruckelt nicht mehr. Ein Fenster, das von einem Bildschirm ins Dock auf dem anderen minimiert wird, hält den Takt des Bildschirms, den es gerade durchquert.
+- **Capsules- und Island-Menüs auf kleinen Bildschirmen:** Auf Laptops mit hoher Skalierung fielen die Kontextmenüs auf das Droplet-Aussehen zurück. Jetzt behalten sie den Stil, den du gewählt hast, und werden nur dann zu einem Stück, wenn das ausgeklappte Menü nicht passt.
+- **Flinkere Menüs:** Die Maus hängt nicht mehr bis zu einer Sekunde hinterher, während sich ein Glasmenü öffnet.
+- **Leichtere Glasfenster:** Suche, Kontrollzentrum und Einstellungen warten nicht mehr bei jedem Neuzeichnen auf den Bildschirm.
+- **Neu installierte Apps** erscheinen in der Suche und in der App-Liste, ohne dass du FluidWin neu starten musst.
 
 ## Tastenkürzel
 

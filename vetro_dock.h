@@ -166,6 +166,7 @@ private:
 
 class Sfondo {
 public:
+    gpu::Condivisa dispositivo{};   // device su cui disegnare il vetro liquido (vuota: quella condivisa)
     bool avvia(HWND h) {
         chiudi();
         ultimo = inizializza(h);
@@ -369,7 +370,8 @@ private:
     int ultimoW = 0, ultimoH = 0, ultimoX = 0, ultimoY = 0;
 
     bool associaGpu() {
-        auto& g = gpu::condivisa();
+        // (la device del dock: puo' essere quella della scheda del suo schermo, vedi gpu::per)
+        const gpu::Condivisa& g = dispositivo.dev ? dispositivo : gpu::condivisa();
         return g.dev && g.ctx && liquido.inizializza(g.dev, g.ctx);
     }
 

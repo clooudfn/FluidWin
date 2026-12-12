@@ -186,6 +186,9 @@ private:
     ULONGLONG tScorri = 0;  // ultimo passo dello scorrimento dai bordi
     // diagnostica (registro): movimenti del mouse ricevuti e loro ritardo, ridisegni e loro durata
     int nMosse = 0, nDisegni = 0; DWORD ritardoTot = 0, ritardoMax = 0; double tDisegni = 0;
+    // (si contano solo i movimenti nati a menu gia' visibile: quelli di prima misurerebbero la preparazione del menu
+    // della shell, non il ciclo del menu)
+    DWORD tVisibile = 0;
 
     // ---- vetro liquido (stili 1..3) ----
     int st = 0;   // stile di questo menu (i sottomenu prendono quello del padre)
@@ -676,6 +679,19 @@ private:
         return ora() - tAperto < ultimo + 0.8 || mPill || mBarra;
     }
 
+    // capsule e isola in un pezzo solo, per scorrere (quando: "aprendo" o "allungando")
+    int nPulsanti = 0;
+    bool pezzoSolo = false;
+    void unisciPezzi(const char* quando) {
+        disponi(nPulsanti, true); pezzoSolo = true;
+        if (registro) { char b[160]; snprintf(b, sizeof(b), "menu: %s in un pezzo solo %s (chiuso %.0f, allungato %.0f, posto %d px)", st == 2 ? "capsule" : "isola", quando, hCompatto, hPieno, hMax); registro(b); }
+    }
+    // il menu si allunga con le "altre opzioni" (freccia in fondo)
+    void allunga() {
+        espanso = true; tEsp = GetTickCount64();
+        if ((st == 2 || st == 3) && !pezzoSolo && hPieno > hMax) { unisciPezzi("allungando"); ridisegna = true; }
+    }
+
     bool creaVetro(POINT pt, bool versoAlto, int pulsanti) {
         const float d = dpi;
         etichetta.assign(voci.size(), 0.0f);
@@ -696,7 +712,12 @@ private:
         const RECT al = areaLibera(mon, mi.rcWork);
         hMax = (int)(al.bottom - al.top);
         disponi(pulsanti, false);
-        if ((st == 2 || st == 3) && hPieno > hMax) disponi(pulsanti, true);
+        // Pezzo solo (che scorre) se il menu come si apre non ci sta. Prima si guardava il menu gia' allungato con le
+        // "altre opzioni": nel menu di un file in Esplora file 674 px al 100% (369 chiuso), cioe' circa 1010 al 150%, e
+        // su un portatile 1080p al 150% col dock capsule e isola uscivano sempre in un pezzo solo, uguali alla goccia
+        // (segnalato da un amico dell'utente). Se il menu allungato non ci sta, il pezzo solo arriva quando si allunga
+        nPulsanti = pulsanti;
+        if ((st == 2 || st == 3) && hCompatto > hMax) unisciPezzi("aprendo");
         // posto sullo schermo: come nello stile 0
         H = std::min((int)std::ceil(hCompatto), hMax);
         int x = pt.x, y = versoAlto ? pt.y - H : pt.y;
@@ -1119,6 +1140,7 @@ private:
         struct Conta { Conta() { aperti++; } ~Conta() { if (--aperti == 0) chiudiTutti = false; } } conta;
         const double tc1 = liquido::ora();
         ShowWindow(fin, SW_SHOWNOACTIVATE);
+        tVisibile = GetTickCount();
         disegna();
         if (registro) {   // quanto ferma il ciclo dei messaggi aprire un menu (un sottomenu: il padre resta fermo intanto)
             char b[120]; snprintf(b, 120, "menu: aperto in %.1f ms (creazione %.1f, primo disegno %.1f)%s", (liquido::ora() - tc0) * 1000,
@@ -1129,6 +1151,11 @@ private:
         const ULONGLONG t0 = GetTickCount64();
         premutoPrima = (GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000;
         escPrima = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+        // Attese con MWMO_INPUTAVAILABLE: senza, MsgWaitForMultipleObjects si sveglia solo per l'input arrivato dopo
+        // l'ultimo controllo della coda. Un movimento svegliava la prima attesa (molla del vetro), la seconda (apertura)
+        // lo dava per visto e andava avanti a scadere: il movimento restava in coda per tutta la molla dell'apertura.
+        // Misurato: movimento nato 16 ms dopo la comparsa, letto dopo 781 ms (fino a 812 ms sul portatile lento di un
+        // amico dell'utente, "ritardo del mouse" nei menu di vetro)
         MSG msg;
         while (!fine) {
             // FluidWin puo' non essere in primo piano (menu del tasto destro sopra Esplora file): la cattura del mouse
@@ -1138,7 +1165,7 @@ private:
             if (chiudiTutti) { fine = true; scelta = 0; }   // chiusi tutti da fuori (vedi menu::chiudi)
             if (fine) break;
             if (sottoDaAprire()) continue;   // mouse fermo su una voce col sottomenu
-            if (espanso && kEsp < 1) { passoEspansione(); if (MsgWaitForMultipleObjects(0, nullptr, FALSE, 8, QS_ALLINPUT) == WAIT_TIMEOUT) continue; }
+            if (espanso && kEsp < 1) { passoEspansione(); if (MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_TIMEOUT) continue; }
             // vetro: apertura a molla, pillola, riflesso. Un fotogramma ogni 8 ms circa finche' qualcosa si muove, in
             // questo menu e nei suoi padri: mentre un sottomenu e' aperto gira solo il suo ciclo, e prima la pillola del
             // padre avanzava solo a ogni cambio di voce (un passo e poi ferma a meta' strada, sulle voci con ">")
@@ -1149,18 +1176,18 @@ private:
                     muove = true;
                     if (ora() - q->tUltimo >= 0.007) q->disegna();
                 }
-                if (muove && !animazioni() && MsgWaitForMultipleObjects(0, nullptr, FALSE, 8, QS_ALLINPUT) == WAIT_TIMEOUT) continue;
+                if (muove && !animazioni() && MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_TIMEOUT) continue;
             }
             // apertura: dissolvenza e scivolata (150 ms)
             if (alfa < 255) {
                 posa((GetTickCount64() - t0) / 150.0);
-                if (!animazioni() && MsgWaitForMultipleObjects(0, nullptr, FALSE, 8, QS_ALLINPUT) == WAIT_TIMEOUT) continue;
+                if (!animazioni() && MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_TIMEOUT) continue;
             }
             // animazioni di FluidWin in corso: prima i messaggi in coda, poi un fotogramma (che aspetta il vblank)
             // mouse sulla fascia in alto o in basso: le voci scorrono (un passo ogni 8 ms circa)
-            if (scorriDaiBordi() && !animazioni() && MsgWaitForMultipleObjects(0, nullptr, FALSE, 8, QS_ALLINPUT) == WAIT_TIMEOUT) continue;
+            if (scorriDaiBordi() && !animazioni() && MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_TIMEOUT) continue;
             if (animazioni() && !PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE)) { passoAnimazioni(); continue; }
-            if (!PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { MsgWaitForMultipleObjects(0, nullptr, FALSE, 25, QS_ALLINPUT); continue; }
+            if (!PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { MsgWaitForMultipleObjectsEx(0, nullptr, 25, QS_ALLINPUT, MWMO_INPUTAVAILABLE); continue; }
             if (msg.message == WM_QUIT) { PostQuitMessage((int)msg.wParam); break; }
             if (gestisci(msg)) continue;
             TranslateMessage(&msg); DispatchMessageW(&msg);
@@ -1226,13 +1253,13 @@ private:
                 if (msg.message == WM_MOUSEMOVE) {
                     {   // ritardo del movimento: da quando Windows l'ha generato (msg.time) a adesso
                         const DWORD r = GetTickCount() - msg.time;
-                        if (r < 10000) { nMosse++; ritardoTot += r; ritardoMax = std::max(ritardoMax, r); }
+                        if (r < 10000 && (LONG)(msg.time - tVisibile) >= 0) { nMosse++; ritardoTot += r; ritardoMax = std::max(ritardoMax, r); }
                     }
                     if (padre) controllaPadre();   // mouse tornato sul menu padre, su un'altra voce: il sottomenu si chiude
                     if (fine) return true;
                     if (st && (p.x != mouse.x || p.y != mouse.y)) { mouse = p; ridisegna = true; }   // (riflesso del vetro)
                     // sulla freccia in fondo, senza cliccare: il menu si allunga con le altre voci
-                    if (dentro && conFreccia && !espanso && p.y + scorri >= rettFreccia.top - 2 && p.y + scorri < rettFreccia.bottom + 4) { espanso = true; tEsp = GetTickCount64(); }
+                    if (dentro && conFreccia && !espanso && p.y + scorri >= rettFreccia.top - 2 && p.y + scorri < rettFreccia.bottom + 4) allunga();
                     // Mouse su un menu padre mentre questo sottomenu e' aperto (i suoi messaggi passano da questo ciclo): la
                     // sua zona blu segue subito il mouse; il sottomenu si chiude dopo ATTESA_ALTROVE_MS (controllaPadre).
                     // Prima il padre restava fermo sulla voce del sottomenu finche' questo non si chiudeva
@@ -1269,7 +1296,7 @@ private:
                 if (k == VK_DOWN && conFreccia && !espanso && sopra >= 0 && !voci[sopra].extra) {   // in fondo alle voci: si allunga
                     bool ultima = true;
                     for (int n = sopra + 1; n < (int)voci.size(); n++) if (selezionabile(n) && !voci[n].pulsante) { ultima = false; break; }
-                    if (ultima) { espanso = true; tEsp = GetTickCount64(); }
+                    if (ultima) allunga();
                 }
                 if ((k == VK_DOWN || k == VK_UP) && !voci.empty()) {
                     // senza voce scelta (menu appena aperto) Giu' parte dalla prima e Su dall'ultima: prima Su da -1

@@ -17,7 +17,7 @@ FluidWin is a free, open-source desktop layer that reimagines how you launch app
 
 Portable · No admin rights · No changes to Windows system files
 
-[How to try it](#how-to-try-it) · [How to quit](#how-to-close-it) · [What's new in 1.6.0](#whats-new-in-160)
+[How to try it](#how-to-try-it) · [How to quit](#how-to-close-it) · [What's new in 1.6.1](#whats-new-in-161)
 
 <p align="center">
   <img src="docs/gif/genio.gif" width="560" alt="A window minimizing into the dock and coming back out">
@@ -134,25 +134,18 @@ language (eight of them), the shape of the corners, how the dock glass looks, an
 
 ...and a lot more.
 
-## What's new in 1.6.0
+## What's new in 1.6.1
 
-Mostly fixes and polish, plus a games library and new looks for menus and previews.
+Fixes for two screens with different refresh rates and for low-power laptops.
 
-- **Games library** (PR #25 by @CJKaufman): a Games view that finds your games from Steam, Epic, GOG, Xbox, EA app,
-  Ubisoft and Battle.net, with their artwork. Turn on its dock button in Settings > **Games**; it is off by default.
-- **Better full-screen game detection** (from PR #34 by @CJKaufman): Unreal, Unity, Source and other engine windows,
-  and the games in your library, are recognized, so the dock stays out of the way.
-- **The notch steps aside** (#57): when an app window sits under it, the notch shrinks to a thin line, so you can see
-  and click the browser tabs below. Rest the mouse on the top edge of the screen to open it.
-- **Liquid glass menus and previews:** new styles for the right-click menus (Droplet, Capsules, Island) and for the dock
-  window previews (Pedestal, Fan, List), in Settings > General.
-- **12-hour clock** (#60).
-- **Close background apps** from the control center: Close first, then Force quit if the app doesn't respond.
-- **Fixes:** an app that moved to a new folder after an update can be added to the dock again (#61), Latin text is no
-  longer reversed in Arabic, dragging a file out of the Downloads stack no longer freezes FluidWin, the clipboard
-  history no longer copies an item again when you reuse it, glass windows redraw after a graphics driver reset, and
-  many small fixes from a deep code review.
-- **Turkish:** two strings polished and the Turkish README updated (PR #52 by @bugycugy).
+- **Two screens, smoother:** animations, the dock and the search wave now follow the refresh rate of the screen they
+  are on, so a 75 Hz monitor next to a 165 Hz laptop no longer stutters. A window minimizing from one screen to the
+  dock on the other keeps the pace of the screen it is crossing.
+- **Capsules and Island menus on small screens:** on laptops with a high scale the right-click menus fell back to the
+  Droplet look. Now they keep the style you picked, and join into one piece only if the expanded menu doesn't fit.
+- **Snappier menus:** the mouse no longer lags for up to a second while a glass menu opens.
+- **Lighter glass windows:** search, control center and settings no longer wait for the screen on every redraw.
+- **Newly installed apps** show up in search and in the app list without restarting FluidWin.
 
 ## Keyboard shortcuts
 
