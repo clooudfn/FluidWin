@@ -444,6 +444,7 @@ class Motore {
 public:
     HWND icone = nullptr, vetro = nullptr;
     bool attivo = false;
+    bool nexusMode = false;   // --nexus: il notch e' sostituito dal Dynamic Island di Nexus
     long diagMosse = 0, diagFotogrammi = 0;   // diagnostica: movimenti del mouse ricevuti, fotogrammi disegnati
     double diagLente() const { return lente; }
     // riduzione a icona col genio di FluidWin (clic sull'icona dell'app gia' in primo piano); false = non possibile
@@ -535,7 +536,7 @@ public:
         avvisiRisparmio = RegisterPowerSettingNotification(icone, &guidRisparmio, DEVICE_NOTIFY_WINDOW_HANDLE);
         notch.clic = [this] { apriCentro(P_NOTIFICHE); };   // un clic sul notch: le notifiche
         notch.apriMusica = [this](const std::wstring& a) { apriAppMusica(a); };   // un clic sulla musica: la sua app
-        notch.crea(inst);
+        if (!nexusMode) notch.crea(inst);   // in modalita' Nexus l'isola e' l'unica superficie in alto al centro
         bersaglioDrop.d = this;
         { const HRESULT hr = RegisterDragDrop(icone, &bersaglioDrop);   // file trascinati sul cestino (serve OleInitialize)
           if (registro) { char b[64]; snprintf(b, 64, "trascinamento sul dock: 0x%08lx", (unsigned long)hr); scrivi(b); } }
@@ -561,9 +562,11 @@ public:
         ShowWindow(vetro, SW_SHOWNOACTIVATE);
 
         ShowWindow(icone, SW_SHOWNOACTIVATE);
-        notch.inBasso(lato == 1);   // (col dock in alto il notch scende dal bordo in basso)
-        notch.posto(schermo, dpi);
-        notch.mostra(true);
+        if (!nexusMode) {
+            notch.inBasso(lato == 1);   // (col dock in alto il notch scende dal bordo in basso)
+            notch.posto(schermo, dpi);
+            notch.mostra(true);
+        }
         dirty = true;
         // comandi delle app (jump list): il thread li legge subito, cosi' sono pronti al primo tasto destro
         if (!jumpList.avvia()) scrivi("dock: thread delle jump list non partito, niente comandi delle app nei menu");
@@ -1060,8 +1063,14 @@ public:
         return PtInRect(&f, c) ? lato : 0;
     }
 
+    // Modalita' Nexus: il Dynamic Island di Nexus e' l'unica superficie in alto al centro.
+    // Il notch non si mostra e le impostazioni non possono riaccenderlo; il resto del dock resta com'e'.
+    void impostaNexus(bool si) { nexusMode = si; }
     // impostazioni: notch acceso o spento, e ora e data in fondo al dock, dopo il centro di controllo
-    void impostaNotch(bool si) { notch.abilita(si); dirty = true; }   // (spento: musica e timer nella testa del dock)
+    void impostaNotch(bool si) {
+        if (nexusMode) return;   // in modalita' Nexus il notch e' sostituito dall'isola
+        notch.abilita(si); dirty = true;
+    }   // (spento: musica e timer nella testa del dock)
     void impostaDimensioneNotch(int k) {   // (issue #48: piccolo, normale, grande)
         if (!notch.dimensione(k)) return;
         dirty = true;

@@ -358,6 +358,11 @@ static HWND gOverlay, gMessaggi;
 static POINT gOrigine;                      // angolo in alto a sinistra dello schermo virtuale
 static bool gOverlayVisibile = false;
 static bool gPausa = false;
+// Modalita' Nexus (--nexus): il Dynamic Island di Nexus sostituisce notch e indicatori del volume.
+// FluidWin resta la shell (dock, ricerca, panoramica, affiancamento, impostazioni) e il suo
+// guardiano puo' essere spento quando il supervisore Nexus lo sostituisce.
+static bool gNexusMode = false;
+static bool gNoGuardiano = false;
 // liste e non vector: durante un passo si tengono puntatori agli elementi (foto, griglie) e se ne possono
 // aggiungere altri (apertura dal dock, ingrandimento): un vector riallocandosi li lascerebbe appesi
 static std::list<Anim> gAnim;
@@ -3986,6 +3991,8 @@ static void controllaWinRimasto() {
 static const ULONG_PTR FIRMA_PROVA_TASTI = 0x464C5054;   // "FLPT": tasti delle prove automatiche (solo con --log)
 static DWORD gFrecciaPresa = 0;   // Win+Su/Giu trattenuto: ripetizioni e rilascio di quella freccia restano qui
 static const UINT WM_VOLUME = WM_APP + 6, WM_PANORAMICA = WM_APP + 7, WM_RICERCA = WM_APP + 8, WM_IMPOSTAZIONI = WM_APP + 9, WM_PANNELLO = WM_APP + 10, WM_CHIUDI_FG = WM_APP + 11;
+// Modalita' Nexus: nexus-os chiede la ricerca con WM_COPYDATA e questa firma.
+static const ULONG_PTR NEXUS_RICERCA_MAGIC = 0x4E585351;   // "NXSQ"
 // scorciatoie di FluidWin (dalle impostazioni): tasti del volume, Alt+Tab (panoramica), Win+Tab (ricerca)
 static std::atomic<bool> gTastiVolume{false}, gTastoPanoramica{false}, gTastoRicerca{false}, gTastoWin{true};
 
@@ -4834,8 +4841,9 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
                 gDock.volumeTasto(w == 1 ? 1 : w == 2 ? -1 : 0, liv, muto);
                 // nel notch; se non si vede (gioco a schermo intero) l'indicatore di vetro
                 const bool nelNotch = gDock.ilNotch().volume(liv, muto);
-                if (gLog) logf("volume %.2f%s: %s", liv, muto ? " muto" : "", nelNotch ? "notch" : "indicatore di vetro");
-                if (!nelNotch && gOsdOk) gOsd.mostra(liv, muto);
+                if (gLog) logf("volume %.2f%s: %s", liv, muto ? " muto" : "", nelNotch ? "notch" : (gNexusMode ? "isola Nexus" : "indicatore di vetro"));
+                // modalita' Nexus: l'HUD del volume lo disegna il Dynamic Island, non un secondo indicatore
+                if (!nelNotch && gOsdOk && !gNexusMode) gOsd.mostra(liv, muto);
             }
             return 0;
         // (arriva anche mentre la panoramica e' aperta: il suo ciclo dei messaggi lo consegna qui)
@@ -4868,6 +4876,19 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
             logf("panoramica chiusa:%ls", gPanoramica.diag.c_str());
             return 0;
         case WM_RICERCA: logf("ricerca"); gRicerca.apri(); return 0;
+        case WM_COPYDATA: {
+            // Nexus (--nexus): l'isola chiede la ricerca con una query gia' scritta.
+            const auto* dati = reinterpret_cast<const COPYDATASTRUCT*>(l);
+            if (dati && dati->dwData == NEXUS_RICERCA_MAGIC && dati->lpData && dati->cbData >= sizeof(wchar_t)) {
+                size_t n = dati->cbData / sizeof(wchar_t);
+                const auto* testo = static_cast<const wchar_t*>(dati->lpData);
+                if (n && testo[n - 1] == L'\0') --n;   // (di solito c'e' il terminatore)
+                logf("nexus: ricerca con %zu caratteri", n);
+                gRicerca.apriConTesto(std::wstring(testo, n));
+                return TRUE;
+            }
+            break;
+        }
         case WM_IMPOSTAZIONI: apriImpostazioni(w == 1); return 0;   // (w = 1: come da un menu, dal punto del mouse)
         case WM_PANNELLO: if (gDockOk) gDock.apriPannelloIsola((int)w); return 0;
         case WM_CHIUDI_FG:   // Alt+F4: foto, poi la chiusura normale (quella che farebbe Windows)
@@ -5409,6 +5430,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             if (prima) WaitForSingleObject(prima, 15000);
         }
         if (!wcscmp(argv[i], L"--log")) vuoleLog = true;
+        if (!wcscmp(argv[i], L"--nexus")) gNexusMode = true;
+        if (!wcscmp(argv[i], L"--no-guardiano")) gNoGuardiano = true;
         if (!wcscmp(argv[i], L"--versione-finta") && i + 1 < argc) versioneFinta = argv[i + 1];
         if (!wcscmp(argv[i], L"--prova-gpu")) provaGpu = true;   // (solo con --log: vedi dock::Motore::provaGpu)
         if (!wcscmp(argv[i], L"--gpu-per-schermo")) gpuSchermo = true;   // (dock sulla scheda del suo schermo: vedi dock::Motore::gpuPerSchermo)
@@ -5454,7 +5477,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     static HANDLE pronto = CreateEventW(nullptr, TRUE, TRUE, NOME_PRONTO);
     (void)pronto;
     riprendiPrimoPiano();
-    avviaGuardiano();
+    if (!gNoGuardiano) avviaGuardiano();
     SetUnhandledExceptionFilter(suCrash);
     SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
 
@@ -5488,7 +5511,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     gDock.altriSchermi = impostazioni::valori().dockSchermi;   // (spento: il dock nasce sul principale)
     gDock.impostaGiochi(impostazioni::valori().dockGiochi);
     gDock.impostaLato(impostazioni::valori().dockLato);   // (prima di inizializza: il dock nasce gia' sul suo lato)
-    gDock.provaGpu = (gLog && provaGpu) ? 1 : gpuSchermo ? 2 : 0;
+    gDock.impostaNexus(gNexusMode);   // (prima di inizializza: il notch non nasce in modalita' Nexus)
     gDockOk = gDock.inizializza(inst);
     if (!gDockOk) { gDock.chiudi(); ripristinaBarra(); }
     else { mostraBarreWindows(false); gDock.controllaFinestre(); }
