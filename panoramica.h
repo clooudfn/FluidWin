@@ -130,7 +130,10 @@ public:
             diag += L" partenza " + std::to_wstring(sopra);
         }
         v.alfa(1);
-        SetForegroundWindow(v.fin);
+        // dall'angolo l'ha aperta solo il mouse: Windows non dava il primo piano, e Esc e le frecce non arrivavano.
+        // portaDavanti manda prima il tasto senza effetti che da' il permesso (con Alt+Tab bastava gia')
+        if (daAltTab) SetForegroundWindow(v.fin); else portaDavanti(v.fin);
+        if (GetForegroundWindow() != v.fin) diag += L" (senza primo piano)";
         ciclo();
         for (auto& e : el) if (e.th) DwmUnregisterThumbnail(e.th);
         svuota();
