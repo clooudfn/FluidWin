@@ -3944,6 +3944,7 @@ private:
     // notifiche (pannello dell'ora)
     notifiche::Lettore lettoreN;           // (sul thread principale: solo per togliere notifiche, che e' veloce)
     std::vector<notifiche::Notifica> listaN;
+    int scrollN = 0;                       // prima notifica mostrata (rotella del mouse); torna a 0 aprendo la vista
     bool permessoN = false;
     // Leggere le notifiche aspetta Windows ~1 s (GetNotificationsAsync, anche con poche notifiche): lo fa un thread a
     // parte. Il pannello si apre subito con l'ultimo elenco letto e si aggiorna quando arriva quello nuovo
