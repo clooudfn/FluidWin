@@ -189,8 +189,12 @@ inline constexpr const wchar_t* RIGHE[][7] = {
     {L"SteamGridDB API key", L"Clave de API de SteamGridDB", L"Clé API SteamGridDB", L"SteamGridDB-API-Schlüssel", L"Chave de API do SteamGridDB", L"مفتاح API لـ SteamGridDB", L"SteamGridDB API anahtarı"},
     {L"Leave empty for Steam-only fallback (steamgriddb.com/profile/preferences/api)", L"Déjala vacía para usar solo Steam (steamgriddb.com/profile/preferences/api)", L"Laissez vide pour utiliser seulement Steam (steamgriddb.com/profile/preferences/api)", L"Leer lassen, um nur Steam zu verwenden (steamgriddb.com/profile/preferences/api)", L"Deixe vazio para usar só o Steam (steamgriddb.com/profile/preferences/api)", L"اتركه فارغًا لاستخدام Steam فقط (steamgriddb.com/profile/preferences/api)", L"Yalnızca Steam kullanmak için boş bırakın (steamgriddb.com/profile/preferences/api)"},
     {L"SteamGridDB API key…",L"Clave de API de SteamGridDB…", L"Clé API SteamGridDB…", L"SteamGridDB-API-Schlüssel…", L"Chave de API do SteamGridDB…", L"مفتاح API لـ SteamGridDB…", L"SteamGridDB API anahtarı…"},
+    {L"Try setting a SteamGridDB API key or renaming the game", L"Prueba a configurar una clave de API de SteamGridDB o a cambiar el nombre del juego",
+     L"Essayez de définir une clé API SteamGridDB ou de renommer le jeu", L"Lege einen SteamGridDB-API-Schlüssel fest oder benenne das Spiel um",
+     L"Tente definir uma chave de API do SteamGridDB ou renomear o jogo", L"جرّب تعيين مفتاح API لـ SteamGridDB أو إعادة تسمية اللعبة",
+     L"SteamGridDB API anahtarı ayarlamayı veya oyunu yeniden adlandırmayı deneyin"},
     {L"Save", L"Guardar", L"Enregistrer", L"Speichern", L"Salvar", L"حفظ", L"Kaydet"},
-    {L"12-hour clock", L"Reloj de 12 horas", L"Horloge sur 12 heures", L"12-Stunden-Uhr", L"Relógio de 12 horas", L"ساعة بنظام 12 ساعة", L"12 saatlik saat"},
+    {L"12-hour clock", L"Reloj de 12 horas", L"Horloge sur 12 heures", L"12-Stunden-Uhr", L"Relógio de 12 horas", L"ساعة بنظام 12 ساعة", L"12 saat biçimi"},
     {L"With AM and PM. By default, as in Windows", L"Con AM y PM. De forma predeterminada, como en Windows", L"Avec AM et PM. Par défaut, comme dans Windows", L"Mit AM und PM. Standardmäßig wie in Windows", L"Com AM e PM. Por padrão, como no Windows", L"مع ص و م. افتراضيًا كما في Windows", L"ÖÖ ve ÖS ile. Varsayılan olarak Windows'taki gibi"},
 
     // ---- dock ----
