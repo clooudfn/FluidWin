@@ -2099,10 +2099,10 @@ private:
             if (v.exe.empty() && v.aumid == L"Microsoft.Windows.Explorer") {
                 wchar_t w[MAX_PATH]; if (GetWindowsDirectoryW(w, MAX_PATH)) v.exe = minuscolo(std::wstring(w) + L"\\explorer.exe");
             }
-            // app di pacchetto aggiornata dopo che la si e' fissata: l'exe del collegamento non c'e' piu' (niente
-            // icona, il clic non la apre). Si apre (e prende l'icona) dalla cartella delle app, che vale per ogni
-            // versione. Solo in questo caso: la prima volta avvioPacchetto elenca tutte le app (~1 s)
-            if (v.exe.find(L"\\windowsapps\\") != std::wstring::npos && GetFileAttributesW(v.exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            // app di pacchetto fissata con un collegamento all'exe in WindowsApps: Windows non lascia aprire quell'exe
+            // direttamente (Accesso negato, Mixora), e dopo un aggiornamento l'exe sparisce. Si apre (e prende l'icona)
+            // dalla cartella delle app, che vale per ogni versione
+            if (v.exe.find(L"\\windowsapps\\") != std::wstring::npos) {
                 v.pacchetto = avvioPacchetto(v.exe);
                 if (v.aumid.empty() && v.pacchetto.size() > 17) v.aumid = v.pacchetto.substr(17);   // dopo "shell:AppsFolder\"
             }
