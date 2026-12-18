@@ -67,6 +67,7 @@
 #include <powrprof.h>
 #include "notifiche.h"
 #include "menu.h"
+#include "menux.h"
 #include "notch.h"
 #include "comodita.h"
 #include "mixer.h"
@@ -3889,7 +3890,7 @@ private:
     }
 
     // ---- pannelli in stile iOS (al posto di quelli di Windows, che si agganciano alla barra e la fanno risalire) ----
-    enum { P_NESSUNO, P_SFONDO, P_CONTROLLO, P_NOTIFICHE, P_WIDGET, P_MIXER, P_APPUNTI, P_WIFI };
+    enum { P_NESSUNO, P_SFONDO, P_CONTROLLO, P_NOTIFICHE, P_WIDGET, P_MIXER, P_APPUNTI, P_WIFI, P_MENUX };
     // reti Wi-Fi (vista P_WIFI, wifi.h): ultima copia del thread, per il disegno
     wifi::Wifi wlan;
     std::vector<wifi::Rete> wlReti;
@@ -3902,6 +3903,11 @@ private:
     float altezzaWifi() const;
     int righeWifi() const;   // reti che entrano nella vista (stesso numero per altezza, disegno e zone)
     void disegnaWifi(bool scuro, D2D1_COLOR_F ink);
+    // menu Win+X (vista P_MENUX, menux.h): voce scelta con la tastiera (0 nessuna)
+    int mxSel = 0;
+    float altezzaMenuX() const;
+    void disegnaMenuX(bool scuro, D2D1_COLOR_F ink);
+    void tastoMenuX(WPARAM w);
     void simboloSegnale(float cx, float cy, int livello, D2D1_COLOR_F c);
     void simboloLucchetto(float cx, float cy);
     widget::Dati widD;                   // meteo e notizie (scaricati in un thread a parte)
@@ -3914,7 +3920,7 @@ private:
                   A_MIXER_VOL, A_MIXER_MUTO, A_MIXER_PRED, A_ALTRE_USCITE,
                   A_APPUNTI, A_APPUNTI_VOCE, A_APPUNTI_TOGLI, A_APPUNTI_SVUOTA,
                   A_W_CITTA, A_W_LUOGO, A_W_UNITA, A_W_ANNULLA, A_W_FONTE,
-                  A_WIFI_RETI, A_WIFI_RETE, A_WIFI_RADIO, A_WIFI_SCOLLEGA, A_WIFI_IMPOSTAZIONI, A_WIFI_PRIVACY };
+                  A_WIFI_RETI, A_WIFI_RETE, A_WIFI_RADIO, A_WIFI_SCOLLEGA, A_WIFI_IMPOSTAZIONI, A_WIFI_PRIVACY, A_MENUX };
     // Ricerca della citta' nella scheda del meteo (widget): aperta o no, avanzamento dell'animazione 0..1 (la scheda si
     // allunga e il contenuto cambia), testo scritto, testo gia' chiesto, istante dell'ultimo tasto (si cerca 0,3 s
     // dopo, non a ogni lettera), luoghi trovati con lo stato della ricerca, riga scelta con le frecce. Stanno fuori
@@ -4776,6 +4782,7 @@ public:
     }
 
     void apriLauncher(bool giochi = false);
+    void apriMenuX() { apriCentro(P_MENUX); }   // Win+X (menux.h); di nuovo Win+X lo chiude
 
 private:
     void chiudiLauncher();
@@ -4833,6 +4840,7 @@ private:
     void menuEnergia(POINT pt);
 
     static void energia(int s);
+
 
     void selezionaVisibile();
 

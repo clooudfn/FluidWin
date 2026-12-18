@@ -458,6 +458,23 @@ inline constexpr const wchar_t* RIGHE[][7] = {
 inline constexpr const wchar_t* PER_ITALIANO[][7] = {
     {L"Sereno", L"Despejado", L"Dégagé", L"Klar", L"Limpo", L"صافٍ", L"Açık"},
     {L"Apri", L"Abrir", L"Ouvrir", L"Öffnen", L"Abrir", L"فتح", L"Aç"},
+    // ---- menu Win+X (menux.h) ----
+    {L"Win+X opens the FluidWin menu", L"Win+X abre el menú de FluidWin", L"Win+X ouvre le menu FluidWin", L"Win+X öffnet das FluidWin-Menü", L"Win+X abre o menu do FluidWin", L"‏Win+X يفتح قائمة FluidWin", L"Win+X FluidWin menüsünü açar"},
+    {L"System tools in glass, above the dock (instead of the Windows menu)", L"Herramientas del sistema en cristal, sobre el dock (en lugar del menú de Windows)", L"Outils système en verre, au-dessus du dock (au lieu du menu Windows)", L"Systemwerkzeuge in Glas, über dem Dock (statt des Windows-Menüs)", L"Ferramentas do sistema em vidro, acima do dock (no lugar do menu do Windows)", L"أدوات النظام بمظهر زجاجي فوق الشريط (بدلًا من قائمة Windows)", L"Sistem araçları cam görünümde, dock'un üstünde (Windows menüsü yerine)"},
+    {L"Shut down or sign out", L"Apagar o cerrar sesión", L"Arrêter ou se déconnecter", L"Herunterfahren oder abmelden", L"Desligar ou sair", L"إيقاف التشغيل أو تسجيل الخروج", L"Kapat veya oturumu kapat"},
+    {L"Power options", L"Opciones de energía", L"Options d’alimentation", L"Energieoptionen", L"Opções de energia", L"خيارات الطاقة", L"Güç seçenekleri"},
+    {L"Event Viewer", L"Visor de eventos", L"Observateur d’événements", L"Ereignisanzeige", L"Visualizador de Eventos", L"عارض الأحداث", L"Olay Görüntüleyicisi"},
+    {L"System", L"Sistema", L"Système", L"System", L"Sistema", L"النظام", L"Sistem"},
+    {L"Device Manager", L"Administrador de dispositivos", L"Gestionnaire de périphériques", L"Geräte-Manager", L"Gerenciador de Dispositivos", L"إدارة الأجهزة", L"Aygıt Yöneticisi"},
+    {L"Network connections", L"Conexiones de red", L"Connexions réseau", L"Netzwerkverbindungen", L"Conexões de rede", L"اتصالات الشبكة", L"Ağ bağlantıları"},
+    {L"Disk Management", L"Administración de discos", L"Gestion des disques", L"Datenträgerverwaltung", L"Gerenciamento de Disco", L"إدارة الأقراص", L"Disk Yönetimi"},
+    {L"Computer Management", L"Administración de equipos", L"Gestion de l’ordinateur", L"Computerverwaltung", L"Gerenciamento do Computador", L"إدارة الكمبيوتر", L"Bilgisayar Yönetimi"},
+    {L"Terminal", L"Terminal", L"Terminal", L"Terminal", L"Terminal", L"الوحدة الطرفية", L"Terminal"},
+    {L"Terminal (Admin)", L"Terminal (administrador)", L"Terminal (administrateur)", L"Terminal (Administrator)", L"Terminal (Admin)", L"الوحدة الطرفية (المسؤول)", L"Terminal (Yönetici)"},
+    {L"File Explorer", L"Explorador de archivos", L"Explorateur de fichiers", L"Explorer", L"Explorador de Arquivos", L"مستكشف الملفات", L"Dosya Gezgini"},
+    {L"Search", L"Buscar", L"Rechercher", L"Suchen", L"Pesquisar", L"بحث", L"Ara"},
+    {L"Run", L"Ejecutar", L"Exécuter", L"Ausführen", L"Executar", L"تشغيل", L"Çalıştır"},
+    {L"Desktop", L"Escritorio", L"Bureau", L"Desktop", L"Área de trabalho", L"سطح المكتب", L"Masaüstü"},
 };
 
 }  // namespace traduzioni

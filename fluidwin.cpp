@@ -3987,7 +3987,8 @@ static const ULONG_PTR FIRMA_PROVA_TASTI = 0x464C5054;   // "FLPT": tasti delle 
 static DWORD gFrecciaPresa = 0;   // Win+Su/Giu trattenuto: ripetizioni e rilascio di quella freccia restano qui
 static const UINT WM_VOLUME = WM_APP + 6, WM_PANORAMICA = WM_APP + 7, WM_RICERCA = WM_APP + 8, WM_IMPOSTAZIONI = WM_APP + 9, WM_PANNELLO = WM_APP + 10, WM_CHIUDI_FG = WM_APP + 11;
 // scorciatoie di FluidWin (dalle impostazioni): tasti del volume, Alt+Tab (panoramica), Win+Tab (ricerca)
-static std::atomic<bool> gTastiVolume{false}, gTastoPanoramica{false}, gTastoRicerca{false}, gTastoWin{true};
+static std::atomic<bool> gTastiVolume{false}, gTastoPanoramica{false}, gTastoRicerca{false}, gTastoWin{true}, gTastoMenuX{true};
+static const UINT WM_MENU_X = WM_APP + 90;   // Win+X: il menu di FluidWin (menux.h)
 
 // Battito del thread principale: lo aggiornano il ciclo principale a ogni messaggio, un timer ogni 250 ms (anche nei
 // cicli dei menu e dei dialoghi) e ogni fotogramma. Prima solo timer e fotogrammi: WM_TIMER ha la precedenza piu' bassa
@@ -4237,6 +4238,15 @@ static LRESULT CALLBACK suTasto(int code, WPARAM w, LPARAM l) {
             if (gWinGiu && gLauncherTasto && k->vkCode == VK_TAB && gTastoRicerca && viva) {
                 if (giu) PostMessageW(gMessaggi, WM_RICERCA, 0, 0);
                 gWinConAltro = true; gWinMaschera = true;
+                return 1;
+            }
+            // Win+X: il menu di FluidWin (menux.h). Quello di Windows si apre sopra il tasto Start della barra nascosta.
+            // Ripetizioni e rilascio della X restano qui (gFrecciaPresa); al rilascio di Win va la maschera
+            if (gWinGiu && giu && !gFrecciaPresa && k->vkCode == 'X' && gTastoMenuX && gLauncherTasto && viva &&
+                !(GetAsyncKeyState(VK_SHIFT) & 0x8000) && !(GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000)) {
+                gFrecciaPresa = k->vkCode;
+                gWinConAltro = true; gWinMaschera = true;
+                PostMessageW(gMessaggi, WM_MENU_X, 0, 0);
                 return 1;
             }
             // Alt+Tab: la panoramica di FluidWin al posto del selettore di Windows, e si usa come lui: aperta con la
@@ -4532,6 +4542,7 @@ static void applicaImpostazioni() {
     gTastiVolume = v.volume && gOsdOk;
     gTastoPanoramica = v.winTab;
     gTastoRicerca = v.winS;
+    gTastoMenuX = v.winX;
     gTastoWin = v.tastoWin;
     gBanner.accendi(v.banner);
     gMenuDestro = v.menuDestro;
@@ -4868,6 +4879,7 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
             logf("panoramica chiusa:%ls", gPanoramica.diag.c_str());
             return 0;
         case WM_RICERCA: logf("ricerca"); gRicerca.apri(); return 0;
+        case WM_MENU_X: logf("menu Win+X"); if (gDockOk) gDock.apriMenuX(); return 0;
         case WM_IMPOSTAZIONI: apriImpostazioni(w == 1); return 0;   // (w = 1: come da un menu, dal punto del mouse)
         case WM_PANNELLO: if (gDockOk) gDock.apriPannelloIsola((int)w); return 0;
         case WM_CHIUDI_FG:   // Alt+F4: foto, poi la chiusura normale (quella che farebbe Windows)
@@ -5640,6 +5652,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
         if (ad) ad->Release();
         if (dd) dd->Release();
     }
+    menux::ricerca = [] { gRicerca.apri(); };   // (la voce Cerca del menu Win+X)
     menu::fasciaDock = [](HMONITOR m) { return gDockOk ? gDock.fasciaSu(m) : RECT{}; };   // (i menu lunghi restano fuori dal dock, su ogni lato)
 
     // ciclo principale: messaggi quando non c'e' niente da animare, un passo per fotogramma del compositore quando si anima

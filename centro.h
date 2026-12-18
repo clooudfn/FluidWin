@@ -209,6 +209,7 @@ inline auto Motore::preparaVista(int tipo) -> void {
     else if (tipo == P_MIXER) mix.leggi();
     else if (tipo == P_APPUNTI) versioneAppunti = appunti::Cronologia::io().versione;
     else if (tipo == P_WIFI) { wlan.avvia(); wlan.cerca(); wlCercataT = adesso(); copiaWifi(); }   // (il thread parte alla prima apertura)
+    else if (tipo == P_MENUX) mxSel = 0;
 }
 
 // altezza di tutta la vista (con la testata per quelle interne), mai oltre lo spazio sopra il dock
@@ -221,6 +222,7 @@ inline auto Motore::altezzaVista(int tipo) const -> float {
     else if (tipo == P_MIXER) h = altezzaMixer() + testa;
     else if (tipo == P_APPUNTI) h = altezzaAppunti() + testa;
     else if (tipo == P_WIFI) h = altezzaWifi() + testa;
+    else if (tipo == P_MENUX) h = altezzaMenuX();   // (senza testata: non si arriva dal centro di controllo)
     else h = altezzaControllo();
     h = std::min(h, altezzaMassimaP());
     // dock ai lati (solo modalita' corta unita): ogni vista prende tutta l'altezza del vetro del dock (il centro di controllo,
@@ -249,7 +251,7 @@ inline auto Motore::cambiaVista(int tipo, D2D1_POINT_2F origine) -> void {
     pAnimazione = true; pDirty = true;
 }
 
-inline auto Motore::tornaIndietro() -> void { if (pannelloTipo != P_CONTROLLO && pannelloTipo != P_NESSUNO) cambiaVista(P_CONTROLLO, origineRitorno); }
+inline auto Motore::tornaIndietro() -> void { if (pannelloTipo != P_CONTROLLO && pannelloTipo != P_NESSUNO && pannelloTipo != P_MENUX) cambiaVista(P_CONTROLLO, origineRitorno); }
 
 inline auto Motore::inTransizione() const -> bool { return tVista >= 0; }
 
@@ -693,6 +695,7 @@ inline auto Motore::disegnaVista(int tipo, float h, bool scuro, D2D1_COLOR_F ink
         }
         PW = pwVero;
     }
+    else if (tipo == P_MENUX) disegnaMenuX(scuro, ink);
     else if (tipo == P_CONTROLLO) disegnaControllo(scuro, ink);
     else {
         const float testa = std::round(TESTA * dpi);
@@ -930,6 +933,81 @@ inline auto Motore::simboloSegnale(float cx, float cy, int livello, D2D1_COLOR_F
 inline auto Motore::simboloLucchetto(float cx, float cy) -> void {
     dc->FillRoundedRectangle({{cx - 4 * dpi, cy - 1 * dpi, cx + 4 * dpi, cy + 5 * dpi}, 1.5f * dpi, 1.5f * dpi}, pennello);
     arco(cx, cy - 1 * dpi, 2.6f, (float)M_PI, (float)(2 * M_PI) - 0.02f, 1.4f);   // l'archetto sopra il corpo (poco meno di mezzo giro: con 180 gradi esatti la direzione e' ambigua)
+}
+
+// ---- menu Win+X (vista P_MENUX, menux.h) ----
+// Due colonne (strumenti di sistema, app e comandi) se il pannello e' largo abbastanza, altrimenti una sola con le due
+// parti una sotto l'altra; in fondo i pulsanti di arresto. Frecce e Invio come nel menu di Windows
+static constexpr float MX_MARGINE = 10, MX_RIGA = 32, MX_STACCO = 8, MX_PULSANTE = 36;
+inline auto Motore::altezzaMenuX() const -> float {
+    const bool due = PW >= 440 * dpi;
+    const float righe = due ? menux::COLONNA : menux::VOCI;
+    return std::round((MX_MARGINE + righe * MX_RIGA + (due ? 0 : MX_STACCO) + MX_STACCO * 2 + MX_PULSANTE + MX_MARGINE) * dpi);
+}
+
+inline auto Motore::disegnaMenuX(bool scuro, D2D1_COLOR_F ink) -> void {
+    const bool due = PW >= 440 * dpi;
+    const float m = MX_MARGINE * dpi, riga = MX_RIGA * dpi, stacco = MX_STACCO * dpi, gap = 8 * dpi;
+    const float colW = due ? (PW - 2 * m - gap) / 2 : PW - 2 * m;
+    const D2D1_COLOR_F blu = D2D1::ColorF(0.0f, 0.478f, 1.0f, 1);
+    auto voce = [&](int id, const D2D1_RECT_F& r, bool centrato) {
+        const int e = aggiungi(r, A_MENUX, id);
+        const float rr = 8 * dpi;
+        if (centrato) {   // pulsante: fondo tenue sempre, piu' chiaro sotto il mouse
+            pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.045f));
+            dc->FillRoundedRectangle({r, rr, rr}, pennello);
+        }
+        evidenzia(e, r, scuro, rr);
+        const bool scelta = mxSel == id;
+        if (scelta) { pennello->SetColor(blu); dc->FillRoundedRectangle({r, rr, rr}, pennello); }
+        const float s = (e == pPremuto) ? 0.96f : 1.0f;
+        dc->SetTransform(D2D1::Matrix3x2F::Scale(s, s, {(r.left + r.right) / 2, (r.top + r.bottom) / 2}) * baseVista);
+        pennello->SetColor(scelta ? D2D1::ColorF(1, 1, 1, 1) : ink);
+        const std::wstring t = menux::testo(id);
+        float x = r.left + 12 * dpi;
+        if (centrato) x = std::max(r.left + 4 * dpi, (r.left + r.right) / 2 - larghezzaTesto(t, fmtVoce) / 2);
+        scrivi(t, fmtVoce, {x, r.top, r.right - 4 * dpi, r.bottom});
+        dc->SetTransform(baseVista);
+    };
+    float y = m;
+    for (int i = 0; i < menux::VOCI; i++) {
+        const int col = due ? i / menux::COLONNA : 0, fila = due ? i % menux::COLONNA : i;
+        const float x = m + col * (colW + gap);
+        const float yy = y + fila * riga + (!due && i >= menux::COLONNA ? stacco : 0);
+        if (!due && i == menux::COLONNA) {
+            pennello->SetColor(D2D1::ColorF(scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, 0.08f));
+            dc->DrawLine({m, yy - stacco / 2}, {PW - m, yy - stacco / 2}, pennello, 1.0f);
+        }
+        voce(i + 1, {x, yy, x + colW, yy + riga - 2 * dpi}, false);
+    }
+    y += (due ? menux::COLONNA : menux::VOCI) * riga + (due ? 0 : stacco) + stacco;
+    pennello->SetColor(D2D1::ColorF(scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, scuro ? 1.f : 0.f, 0.08f));
+    dc->DrawLine({m, y - 0.5f}, {PW - m, y - 0.5f}, pennello, 1.0f);
+    y += stacco;
+    const float pw = (PW - 2 * m - (menux::ENERGIA - 1) * 6 * dpi) / menux::ENERGIA;
+    for (int i = 0; i < menux::ENERGIA; i++) {
+        const float x = m + i * (pw + 6 * dpi);
+        voce(menux::DISCONNETTI + i, {x, y, x + pw, y + MX_PULSANTE * dpi}, true);
+    }
+}
+
+// frecce: su e giu' nell'ordine delle voci, sinistra e destra tra le colonne (e tra i pulsanti); Invio o spazio la apre
+inline auto Motore::tastoMenuX(WPARAM w) -> void {
+    const bool due = PW >= 440 * dpi;
+    const int ultimo = menux::ARRESTA;
+    int s = mxSel;
+    if (w == VK_DOWN) s = s <= 0 ? 1 : std::min(ultimo, s + 1);
+    else if (w == VK_UP) s = s <= 0 ? ultimo : std::max(1, s - 1);
+    else if (w == VK_RIGHT || w == VK_LEFT) {
+        const int d = w == VK_RIGHT ? 1 : -1;
+        if (s <= 0) s = 1;
+        else if (s > menux::VOCI) s = std::clamp(s + d, menux::VOCI + 1, ultimo);
+        else if (due) { const int n = s + d * menux::COLONNA; if (n >= 1 && n <= menux::VOCI) s = n; }
+    } else if (w == VK_RETURN || w == VK_SPACE) {
+        for (const Elemento& e : elementi) if (e.azione == A_MENUX && e.indice == mxSel) { const Elemento c = e; eseguiPannello(c); return; }
+        return;
+    } else return;
+    if (s != mxSel) { mxSel = s; pDirty = true; }
 }
 
 inline auto Motore::disegnaWifi(bool scuro, D2D1_COLOR_F ink) -> void {
@@ -2588,6 +2666,7 @@ inline auto Motore::eseguiPannello(const Elemento& e) -> void {
         case A_W_FONTE:      menuFonte(e.r); break;
         // reti Wi-Fi (wifi.h; issue #24)
         case A_WIFI_RETI:    cambiaVista(P_WIFI, {(e.r.left + e.r.right) / 2, (e.r.top + e.r.bottom) / 2}); break;
+        case A_MENUX:        chiudiPannello(); menux::esegui(e.indice, [](int s) { energia(s); }); break;
         case A_WIFI_RADIO:   sis.impostaRadio(1, sis.wifi != 1); wlCercataT = adesso() - 8; pDirty = true; break;   // (riacceso: si cerca fra 2 s)
         case A_WIFI_RETE:
             if (e.indice >= 0 && e.indice < (int)wlReti.size()) {
@@ -2751,6 +2830,7 @@ inline LRESULT CALLBACK Motore::procPannello(HWND h, UINT m, WPARAM w, LPARAM l)
                 }
                 return 0;
             }
+            if (d->pannelloTipo == P_MENUX && !d->pChiusura && w != VK_ESCAPE) { d->tastoMenuX(w); return 0; }
             if (w == VK_ESCAPE) d->chiudiTutte(); else if (w == VK_BACK) d->tornaIndietro();
             return 0;
         case WM_SYSKEYDOWN: if (w == VK_LEFT) { d->tornaIndietro(); return 0; } break;
