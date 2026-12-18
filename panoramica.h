@@ -79,7 +79,7 @@ public:
         if (inCorso) { chiudendo = true; scelta = nullptr; return; }
         if (!v.fin && !v.crea(L"FluidWin.Panoramica", vetro::procedura<Panoramica>, this, true, 1)) return;
         diag.clear();
-        raccogli();
+        raccogli(daAltTab);
         if (el.empty()) return;
         v.aggiornaTema();
         schermo = vetro::areaPrincipale();
@@ -263,7 +263,9 @@ private:
         el.clear();
     }
 
-    void raccogli() {
+    // tutti: anche le finestre sugli altri schermi (Alt+Tab, come il selettore di Windows e come vaiDiretta). Entrano
+    // nella griglia scorrendo dal lato del loro schermo. Dall'angolo resta solo lo schermo del dock (#69)
+    void raccogli(bool tutti = false) {
         svuota();
         const RECT mon = vetro::areaPrincipale();
         const bool ridotte = conRidotte && conRidotte();
@@ -286,7 +288,7 @@ private:
             } else {
                 GetWindowRect(h, &e.fin);
                 RECT vis{}; if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = e.fin;
-                RECT x{}; if (!IntersectRect(&x, &vis, &mon)) continue;   // solo lo schermo principale
+                RECT x{}; if (!tutti && !IntersectRect(&x, &vis, &mon)) continue;   // dall'angolo: solo lo schermo del dock
                 if (vis.right - vis.left < 60 || vis.bottom - vis.top < 40) continue;
                 e.da = {vis.left - mon.left, vis.top - mon.top, vis.right - mon.left, vis.bottom - mon.top};
                 OffsetRect(&e.fin, -mon.left, -mon.top);
