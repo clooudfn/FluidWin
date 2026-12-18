@@ -458,6 +458,16 @@ inline constexpr const wchar_t* RIGHE[][7] = {
 inline constexpr const wchar_t* PER_ITALIANO[][7] = {
     {L"Sereno", L"Despejado", L"Dégagé", L"Klar", L"Limpo", L"صافٍ", L"Açık"},
     {L"Apri", L"Abrir", L"Ouvrir", L"Öffnen", L"Abrir", L"فتح", L"Aç"},
+    // ---- Esegui (esegui.h) ----
+    {L"Win+R opens FluidWin Run", L"Win+R abre Ejecutar de FluidWin", L"Win+R ouvre Exécuter de FluidWin", L"Win+R öffnet FluidWin Ausführen", L"Win+R abre o Executar do FluidWin", L"‏Win+R يفتح تشغيل FluidWin", L"Win+R FluidWin Çalıştır'ı açar"},
+    {L"Run box in glass, above the dock, with the same history as Windows", L"Ejecutar en cristal, sobre el dock, con el mismo historial que Windows", L"Exécuter en verre, au-dessus du dock, avec le même historique que Windows", L"Ausführen in Glas, über dem Dock, mit demselben Verlauf wie Windows", L"Executar em vidro, acima do dock, com o mesmo histórico do Windows", L"تشغيل بمظهر زجاجي فوق الشريط، مع سجل Windows نفسه", L"Cam görünümde Çalıştır, dock'un üstünde, Windows ile aynı geçmiş"},
+    {L"Program, folder, document or website", L"Programa, carpeta, documento o sitio web", L"Programme, dossier, document ou site web", L"Programm, Ordner, Dokument oder Website", L"Programa, pasta, documento ou site", L"برنامج أو مجلد أو مستند أو موقع ويب", L"Program, klasör, belge veya web sitesi"},
+    {L"Enter to run, Ctrl+Shift+Enter as administrator", L"Intro para ejecutar, Ctrl+Mayús+Intro como administrador", L"Entrée pour exécuter, Ctrl+Maj+Entrée en administrateur", L"Eingabe zum Ausführen, Strg+Umschalt+Eingabe als Administrator", L"Enter para executar, Ctrl+Shift+Enter como administrador", L"‏Enter للتشغيل، Ctrl+Shift+Enter كمسؤول", L"Çalıştırmak için Enter, yönetici olarak Ctrl+Shift+Enter"},
+    {L"Can't find \"%ls\". Check the name and try again.", L"No se encuentra \"%ls\". Comprueba el nombre e inténtalo de nuevo.", L"Impossible de trouver \"%ls\". Vérifiez le nom et réessayez.", L"\"%ls\" wurde nicht gefunden. Überprüfe den Namen und versuche es erneut.", L"Não foi possível encontrar \"%ls\". Verifique o nome e tente novamente.", L"‏تعذر العثور على \"%ls\". تحقق من الاسم وحاول مرة أخرى.", L"\"%ls\" bulunamadı. Adı kontrol edip yeniden deneyin."},
+    {L"Couldn't run \"%ls\" (error %lu).", L"No se pudo ejecutar \"%ls\" (error %lu).", L"Impossible d'exécuter \"%ls\" (erreur %lu).", L"\"%ls\" konnte nicht ausgeführt werden (Fehler %lu).", L"Não foi possível executar \"%ls\" (erro %lu).", L"‏تعذر تشغيل \"%ls\" (خطأ %lu).", L"\"%ls\" çalıştırılamadı (hata %lu)."},
+    {L"Browse…", L"Examinar…", L"Parcourir…", L"Durchsuchen…", L"Procurar…", L"استعراض…", L"Gözat…"},
+    {L"Run as admin", L"Ejecutar como admin", L"Exécuter en admin", L"Als Admin ausführen", L"Executar como admin", L"تشغيل كمسؤول", L"Yönetici olarak çalıştır"},
+    {L"Run", L"Ejecutar", L"Exécuter", L"Ausführen", L"Executar", L"تشغيل", L"Çalıştır"},
 };
 
 }  // namespace traduzioni

@@ -67,6 +67,7 @@
 #include <powrprof.h>
 #include "notifiche.h"
 #include "menu.h"
+#include "esegui.h"
 #include "notch.h"
 #include "comodita.h"
 #include "mixer.h"
@@ -2548,7 +2549,7 @@ private:
         const bool clic = ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) != 0;
         const bool nuovo = clic && !clicPrima;
         clicPrima = clic;
-        if (!nuovo || paginaImpostazioni || nessunaScheda() || pChiusura || adesso() - pT0 < 0.15) return;
+        if (!nuovo || paginaImpostazioni || rDialogo || nessunaScheda() || pChiusura || adesso() - pT0 < 0.15) return;
         POINT pt; GetCursorPos(&pt);
         RECT rp{}; if (pannello && GetWindowRect(pannello, &rp) && PtInRect(&rp, pt)) return;
         const RECT is = rettIsolaSchermo(); if (PtInRect(&is, pt)) return;   // l'icona del centro: decide il suo clic
@@ -3889,7 +3890,7 @@ private:
     }
 
     // ---- pannelli in stile iOS (al posto di quelli di Windows, che si agganciano alla barra e la fanno risalire) ----
-    enum { P_NESSUNO, P_SFONDO, P_CONTROLLO, P_NOTIFICHE, P_WIDGET, P_MIXER, P_APPUNTI, P_WIFI };
+    enum { P_NESSUNO, P_SFONDO, P_CONTROLLO, P_NOTIFICHE, P_WIDGET, P_MIXER, P_APPUNTI, P_WIFI, P_ESEGUI };
     // reti Wi-Fi (vista P_WIFI, wifi.h): ultima copia del thread, per il disegno
     wifi::Wifi wlan;
     std::vector<wifi::Rete> wlReti;
@@ -3902,6 +3903,27 @@ private:
     float altezzaWifi() const;
     int righeWifi() const;   // reti che entrano nella vista (stesso numero per altezza, disegno e zone)
     void disegnaWifi(bool scuro, D2D1_COLOR_F ink);
+    // Esegui (vista P_ESEGUI, esegui.h): testo scritto, cronologia di Windows e le righe che il testo lascia (indici in
+    // rStoria), riga scelta con le frecce (-1 nessuna), errore dell'ultimo avvio. rInCorso: un avvio e' nel suo thread;
+    // rDialogo: Sfoglia o il controllo dell'account hanno il fuoco (il pannello non si chiude per quello).
+    // Misure tenute finche' testo o larghezza non cambiano: la coda del testo che sta nel campo, le righe coi puntini
+    std::wstring rTesto, rErrore;
+    std::vector<std::wstring> rStoria, rStoriaVis;
+    std::vector<int> rRighe;
+    int rSel = -1;
+    bool rInCorso = false, rDialogo = false;
+    std::wstring rCodaDi, rCoda;
+    float rCodaLargh = -1, rStoriaLargh = -1;
+    void filtraEsegui();
+    const std::wstring& testoEsegui() const { return rSel >= 0 ? rStoria[rRighe[rSel]] : rTesto; }
+    std::wstring puntini(const std::wstring& t, float larghezza);
+    float altezzaEsegui() const;
+    void disegnaEsegui(bool scuro, D2D1_COLOR_F ink);
+    void carattereEsegui(wchar_t c);
+    void tastoEsegui(WPARAM w);
+    void avviaEsegui(bool admin);
+    void esitoEsegui(DWORD e, std::wstring* cmd);
+    void sfogliaEsegui();
     void simboloSegnale(float cx, float cy, int livello, D2D1_COLOR_F c);
     void simboloLucchetto(float cx, float cy);
     widget::Dati widD;                   // meteo e notizie (scaricati in un thread a parte)
@@ -3914,7 +3936,8 @@ private:
                   A_MIXER_VOL, A_MIXER_MUTO, A_MIXER_PRED, A_ALTRE_USCITE,
                   A_APPUNTI, A_APPUNTI_VOCE, A_APPUNTI_TOGLI, A_APPUNTI_SVUOTA,
                   A_W_CITTA, A_W_LUOGO, A_W_UNITA, A_W_ANNULLA, A_W_FONTE,
-                  A_WIFI_RETI, A_WIFI_RETE, A_WIFI_RADIO, A_WIFI_SCOLLEGA, A_WIFI_IMPOSTAZIONI, A_WIFI_PRIVACY };
+                  A_WIFI_RETI, A_WIFI_RETE, A_WIFI_RADIO, A_WIFI_SCOLLEGA, A_WIFI_IMPOSTAZIONI, A_WIFI_PRIVACY,
+                  A_ESEGUI_RIGA, A_ESEGUI_AVVIA, A_ESEGUI_ADMIN, A_ESEGUI_SFOGLIA };
     // Ricerca della citta' nella scheda del meteo (widget): aperta o no, avanzamento dell'animazione 0..1 (la scheda si
     // allunga e il contenuto cambia), testo scritto, testo gia' chiesto, istante dell'ultimo tasto (si cerca 0,3 s
     // dopo, non a ogni lettera), luoghi trovati con lo stato della ricerca, riga scelta con le frecce. Stanno fuori
@@ -4776,6 +4799,7 @@ public:
     }
 
     void apriLauncher(bool giochi = false);
+    void apriEsegui() { apriCentro(P_ESEGUI); }   // Win+R (esegui.h); di nuovo Win+R lo chiude
 
 private:
     void chiudiLauncher();

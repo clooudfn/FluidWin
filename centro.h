@@ -209,6 +209,7 @@ inline auto Motore::preparaVista(int tipo) -> void {
     else if (tipo == P_MIXER) mix.leggi();
     else if (tipo == P_APPUNTI) versioneAppunti = appunti::Cronologia::io().versione;
     else if (tipo == P_WIFI) { wlan.avvia(); wlan.cerca(); wlCercataT = adesso(); copiaWifi(); }   // (il thread parte alla prima apertura)
+    else if (tipo == P_ESEGUI) { rTesto.clear(); rErrore.clear(); rSel = -1; rStoria = esegui::storia(); rStoriaLargh = -1; filtraEsegui(); }
 }
 
 // altezza di tutta la vista (con la testata per quelle interne), mai oltre lo spazio sopra il dock
@@ -221,6 +222,7 @@ inline auto Motore::altezzaVista(int tipo) const -> float {
     else if (tipo == P_MIXER) h = altezzaMixer() + testa;
     else if (tipo == P_APPUNTI) h = altezzaAppunti() + testa;
     else if (tipo == P_WIFI) h = altezzaWifi() + testa;
+    else if (tipo == P_ESEGUI) h = altezzaEsegui();   // (senza testata: non si arriva dal centro di controllo)
     else h = altezzaControllo();
     h = std::min(h, altezzaMassimaP());
     // dock ai lati (solo modalita' corta unita): ogni vista prende tutta l'altezza del vetro del dock (il centro di controllo,
@@ -249,7 +251,7 @@ inline auto Motore::cambiaVista(int tipo, D2D1_POINT_2F origine) -> void {
     pAnimazione = true; pDirty = true;
 }
 
-inline auto Motore::tornaIndietro() -> void { if (pannelloTipo != P_CONTROLLO && pannelloTipo != P_NESSUNO) cambiaVista(P_CONTROLLO, origineRitorno); }
+inline auto Motore::tornaIndietro() -> void { if (pannelloTipo != P_CONTROLLO && pannelloTipo != P_NESSUNO && pannelloTipo != P_ESEGUI) cambiaVista(P_CONTROLLO, origineRitorno); }
 
 inline auto Motore::inTransizione() const -> bool { return tVista >= 0; }
 
@@ -693,6 +695,7 @@ inline auto Motore::disegnaVista(int tipo, float h, bool scuro, D2D1_COLOR_F ink
         }
         PW = pwVero;
     }
+    else if (tipo == P_ESEGUI) disegnaEsegui(scuro, ink);
     else if (tipo == P_CONTROLLO) disegnaControllo(scuro, ink);
     else {
         const float testa = std::round(TESTA * dpi);
@@ -930,6 +933,206 @@ inline auto Motore::simboloSegnale(float cx, float cy, int livello, D2D1_COLOR_F
 inline auto Motore::simboloLucchetto(float cx, float cy) -> void {
     dc->FillRoundedRectangle({{cx - 4 * dpi, cy - 1 * dpi, cx + 4 * dpi, cy + 5 * dpi}, 1.5f * dpi, 1.5f * dpi}, pennello);
     arco(cx, cy - 1 * dpi, 2.6f, (float)M_PI, (float)(2 * M_PI) - 0.02f, 1.4f);   // l'archetto sopra il corpo (poco meno di mezzo giro: con 180 gradi esatti la direzione e' ambigua)
+}
+
+// ---- Esegui (vista P_ESEGUI, esegui.h) ----
+// In alto il campo, sotto una riga per l'errore o il suggerimento, poi i comandi recenti (della Esegui di Windows,
+// filtrati dal testo) e in fondo Sfoglia, Esegui come amministratore ed Esegui. L'altezza resta quella dell'apertura
+static constexpr float ES_MARGINE = 12, ES_CAMPO = 42, ES_NOTA = 26, ES_RIGA = 30, ES_PULSANTE = 36;
+static constexpr int ES_RIGHE = 8;
+static const UINT WM_ESEGUI_ESITO = WM_APP + 92;   // (al pannello) esito dell'avvio: wParam errore, lParam il comando
+
+// righe della cronologia che contengono il testo scritto (al massimo ES_RIGHE), rifatte solo quando il testo cambia
+inline auto Motore::filtraEsegui() -> void {
+    rRighe.clear();
+    std::wstring f = rTesto; CharLowerBuffW(f.data(), (DWORD)f.size());
+    for (int i = 0; i < (int)rStoria.size() && (int)rRighe.size() < ES_RIGHE; i++) {
+        std::wstring t = rStoria[i]; CharLowerBuffW(t.data(), (DWORD)t.size());
+        if (f.empty() || t.find(f) != std::wstring::npos) rRighe.push_back(i);
+    }
+    if (rSel >= (int)rRighe.size()) rSel = -1;
+}
+
+// t accorciato con "…" in fondo fino a stare in larghezza (ricerca binaria: poche misure anche per testi lunghi)
+inline auto Motore::puntini(const std::wstring& t, float larghezza) -> std::wstring {
+    if (larghezzaTesto(t, fmtVoce) <= larghezza) return t;
+    size_t lo = 0, hi = t.size();
+    while (lo < hi) { const size_t m = (lo + hi + 1) / 2; if (larghezzaTesto(t.substr(0, m) + L"…", fmtVoce) <= larghezza) lo = m; else hi = m - 1; }
+    return t.substr(0, lo) + L"…";
+}
+
+inline auto Motore::altezzaEsegui() const -> float {
+    const int righe = std::min((int)rStoria.size(), ES_RIGHE);
+    return std::round((ES_MARGINE + ES_CAMPO + ES_NOTA + righe * ES_RIGA + (righe ? 8 : 0) + ES_PULSANTE + ES_MARGINE) * dpi);
+}
+
+inline auto Motore::disegnaEsegui(bool scuro, D2D1_COLOR_F ink) -> void {
+    const float m = ES_MARGINE * dpi, rr = 8 * dpi;
+    const D2D1_COLOR_F tenue = {ink.r, ink.g, ink.b, ink.a * 0.55f};
+    const D2D1_COLOR_F blu = D2D1::ColorF(0.0f, 0.478f, 1.0f, 1);
+    float y = m;
+    // campo: fondo tenue, bordo blu (la tastiera e' qui), cursore fermo dopo il testo
+    const D2D1_RECT_F rf = {m, y, PW - m, y + ES_CAMPO * dpi};
+    pennello->SetColor(scuro ? D2D1::ColorF(1, 1, 1, 0.08f) : D2D1::ColorF(0, 0, 0, 0.05f));
+    dc->FillRoundedRectangle({rf, 10 * dpi, 10 * dpi}, pennello);
+    pennello->SetColor({blu.r, blu.g, blu.b, 0.85f});
+    dc->DrawRoundedRectangle({rf, 10 * dpi, 10 * dpi}, pennello, 1.5f * dpi);
+    {   // ">" davanti, come un prompt
+        const float px = rf.left + 16 * dpi, py = (rf.top + rf.bottom) / 2;
+        pennello->SetColor(blu);
+        dc->DrawLine({px - 3 * dpi, py - 5 * dpi}, {px + 2 * dpi, py}, pennello, 2 * dpi, tratto);
+        dc->DrawLine({px + 2 * dpi, py}, {px - 3 * dpi, py + 5 * dpi}, pennello, 2 * dpi, tratto);
+    }
+    const D2D1_RECT_F rt = {rf.left + 30 * dpi, rf.top, rf.right - 12 * dpi, rf.bottom};
+    const std::wstring& mostrato = testoEsegui();
+    float lt = 0;
+    if (mostrato.empty()) {
+        pennello->SetColor(tenue);
+        scrivi(testi::t(L"Programma, cartella, documento o sito", L"Program, folder, document or website"), fmtVoce, rt);
+    } else {
+        // testo piu' lungo del campo: se ne vede la fine (dove si scrive). Misurata una volta per testo e larghezza
+        const float spazio = rt.right - rt.left - 4 * dpi;
+        if (mostrato != rCodaDi || spazio != rCodaLargh) {
+            rCodaDi = mostrato; rCodaLargh = spazio;
+            size_t lo = 0, hi = mostrato.size() - 1;   // (il primo carattere da cui la coda sta nel campo)
+            while (lo < hi) { const size_t c = (lo + hi) / 2; if (larghezzaTesto(mostrato.substr(c), fmtVoce) <= spazio) hi = c; else lo = c + 1; }
+            rCoda = mostrato.substr(lo);
+        }
+        pennello->SetColor(ink);
+        scrivi(rCoda, fmtVoce, rt);
+        lt = std::min(larghezzaTesto(rCoda, fmtVoce), spazio);
+    }
+    if (rSel < 0) {
+        const float cy = (rf.top + rf.bottom) / 2;
+        pennello->SetColor(ink);
+        dc->DrawLine({rt.left + lt + 1.5f * dpi, cy - 9 * dpi}, {rt.left + lt + 1.5f * dpi, cy + 9 * dpi}, pennello, 1.6f * dpi);
+    }
+    y = rf.bottom;
+    // errore dell'ultimo avvio, o il suggerimento
+    {
+        const D2D1_RECT_F rn = {m + 4 * dpi, y, PW - m, y + ES_NOTA * dpi};
+        if (!rErrore.empty()) { pennello->SetColor(scuro ? D2D1::ColorF(1.0f, 0.45f, 0.42f, 1) : D2D1::ColorF(0.82f, 0.18f, 0.15f, 1)); scrivi(rErrore, fmtSotto, rn); }
+        else { pennello->SetColor(tenue); scrivi(testi::t(L"Invio per eseguire, Ctrl+Maiusc+Invio come amministratore", L"Enter to run, Ctrl+Shift+Enter as administrator"), fmtSotto, rn); }
+        y += ES_NOTA * dpi;
+    }
+    // comandi recenti: quelli troppo lunghi finiscono con "…" (accorciati una volta per larghezza)
+    const float largRiga = PW - 2 * m - 20 * dpi;
+    if (largRiga != rStoriaLargh) {
+        rStoriaLargh = largRiga; rStoriaVis.clear();
+        for (const auto& t : rStoria) rStoriaVis.push_back(puntini(t, largRiga));
+    }
+    const int spazio = std::min((int)rStoria.size(), ES_RIGHE);
+    for (int i = 0; i < (int)rRighe.size(); i++) {
+        const D2D1_RECT_F r = {m, y + i * ES_RIGA * dpi, PW - m, y + (i + 1) * ES_RIGA * dpi - 2 * dpi};
+        const int e = aggiungi(r, A_ESEGUI_RIGA, i);
+        evidenzia(e, r, scuro, rr);
+        if (i == rSel) { pennello->SetColor(blu); dc->FillRoundedRectangle({r, rr, rr}, pennello); }
+        pennello->SetColor(i == rSel ? D2D1::ColorF(1, 1, 1, 1) : ink);
+        scrivi(rStoriaVis[rRighe[i]], fmtVoce, {r.left + 12 * dpi, r.top, r.right - 8 * dpi, r.bottom});
+    }
+    y += spazio * ES_RIGA * dpi + (spazio ? 8 * dpi : 0);
+    // pulsanti
+    const Azione az[3] = {A_ESEGUI_SFOGLIA, A_ESEGUI_ADMIN, A_ESEGUI_AVVIA};
+    const wchar_t* tx[3] = {testi::t(L"Sfoglia…", L"Browse…"), testi::t(L"Come amministratore", L"Run as admin"), testi::t(L"Esegui", L"Run")};
+    const float pw = (PW - 2 * m - 2 * 6 * dpi) / 3;
+    for (int i = 0; i < 3; i++) {
+        const float x = m + i * (pw + 6 * dpi);
+        const D2D1_RECT_F r = {x, y, x + pw, y + ES_PULSANTE * dpi};
+        const int e = aggiungi(r, az[i], 0);
+        const bool principale = az[i] == A_ESEGUI_AVVIA;
+        pennello->SetColor(principale ? blu : (scuro ? D2D1::ColorF(1, 1, 1, 0.06f) : D2D1::ColorF(0, 0, 0, 0.045f)));
+        dc->FillRoundedRectangle({r, rr, rr}, pennello);
+        evidenzia(e, r, scuro, rr);
+        const float s = (e == pPremuto) ? 0.96f : 1.0f;
+        dc->SetTransform(D2D1::Matrix3x2F::Scale(s, s, {(r.left + r.right) / 2, (r.top + r.bottom) / 2}) * baseVista);
+        pennello->SetColor(principale ? D2D1::ColorF(1, 1, 1, 1) : ink);
+        const std::wstring t = tx[i];
+        scrivi(t, fmtVoce, {std::max(r.left + 4 * dpi, (r.left + r.right) / 2 - larghezzaTesto(t, fmtVoce) / 2), r.top, r.right - 4 * dpi, r.bottom});
+        dc->SetTransform(baseVista);
+    }
+}
+
+inline auto Motore::carattereEsegui(wchar_t c) -> void {
+    if (c == 13 || c == 10 || c == 9 || c == 27 || rInCorso) return;   // (Invio, Tab ed Esc: tastoEsegui)
+    if (rSel >= 0) { rTesto = testoEsegui(); rSel = -1; }   // si scrive sul recente scelto
+    const std::wstring prima = rTesto;
+    if (c == 8) { if (!rTesto.empty()) rTesto.pop_back(); }
+    else if (c == 127) {   // Ctrl+Backspace: via l'ultima parola
+        while (!rTesto.empty() && rTesto.back() == L' ') rTesto.pop_back();
+        while (!rTesto.empty() && rTesto.back() != L' ' && rTesto.back() != L'\\') rTesto.pop_back();
+    }
+    else if (c == 22) {   // Ctrl+V: la prima riga degli appunti
+        if (OpenClipboard(pannello)) {
+            if (HANDLE g = GetClipboardData(CF_UNICODETEXT))
+                if (const wchar_t* t = (const wchar_t*)GlobalLock(g)) {
+                    std::wstring riga; testi::primaRiga(t, GlobalSize(g) / sizeof(wchar_t), riga, 260);
+                    rTesto += riga; if (rTesto.size() > 1000) rTesto.resize(1000);
+                    GlobalUnlock(g);
+                }
+            CloseClipboard();
+        }
+    }
+    else if (c >= 32 && rTesto.size() < 1000) rTesto += c;
+    if (rTesto != prima) { rErrore.clear(); filtraEsegui(); pDirty = true; }
+}
+
+inline auto Motore::tastoEsegui(WPARAM w) -> void {
+    if (rInCorso) return;
+    const int n = (int)rRighe.size();
+    if (w == VK_RETURN) {
+        if (rSel >= 0) { rTesto = testoEsegui(); rSel = -1; }
+        avviaEsegui((GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_SHIFT) & 0x8000));
+        return;
+    }
+    if (w == VK_DOWN && n) rSel = std::min(n - 1, rSel + 1);
+    else if (w == VK_UP) rSel = std::max(-1, rSel - 1);
+    else if (w == VK_TAB && rSel >= 0) { rTesto = testoEsegui(); rSel = -1; filtraEsegui(); }
+    else return;
+    rErrore.clear(); pDirty = true;
+}
+
+// L'avvio va nel suo thread (esegui::avviaAParte): il pannello e il dock non si fermano, nemmeno mentre il controllo
+// dell'account aspetta. Il pannello resta aperto fino all'esito, per scrivere l'errore se non parte
+inline auto Motore::avviaEsegui(bool admin) -> void {
+    std::wstring cmd = rTesto;
+    while (!cmd.empty() && iswspace(cmd.back())) cmd.pop_back();
+    while (!cmd.empty() && iswspace(cmd.front())) cmd.erase(cmd.begin());
+    if (cmd.empty() || rInCorso) return;
+    rInCorso = true; rDialogo = true;   // (il controllo dell'account porta via il fuoco: il pannello non si chiude per quello)
+    esegui::avviaAParte(pannello, WM_ESEGUI_ESITO, cmd, admin);
+}
+
+inline auto Motore::esitoEsegui(DWORD e, std::wstring* c) -> void {
+    const std::wstring cmd = c ? *c : L"";
+    delete c;
+    rInCorso = false; rDialogo = false;
+    if (registro) { char b[64]; snprintf(b, 64, "esegui: esito %lu", (unsigned long)e); scrivi(b); }
+    if (e == 0) { esegui::ricorda(cmd); if (pannelloTipo == P_ESEGUI && !pChiusura) chiudiPannello(); return; }
+    if (pannelloTipo != P_ESEGUI || pChiusura) return;   // (chiuso nel frattempo: l'errore non ha dove andare)
+    if (e == ERROR_CANCELLED) { SetForegroundWindow(pannello); return; }   // (no al controllo dell'account: si resta qui)
+    wchar_t b[1200];
+    if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND || e == ERROR_INVALID_NAME)
+        swprintf(b, 1200, testi::t(L"Impossibile trovare \"%ls\". Controlla il nome e riprova.", L"Can't find \"%ls\". Check the name and try again."), cmd.c_str());
+    else swprintf(b, 1200, testi::t(L"Impossibile avviare \"%ls\" (errore %lu).", L"Couldn't run \"%ls\" (error %lu)."), cmd.c_str(), (unsigned long)e);
+    rErrore = b;
+    SetForegroundWindow(pannello);
+    pDirty = true;
+}
+
+inline auto Motore::sfogliaEsegui() -> void {
+    if (rInCorso) return;
+    wchar_t file[MAX_PATH]{};
+    OPENFILENAMEW of{}; of.lStructSize = sizeof(of); of.hwndOwner = pannello;
+    of.lpstrFilter = testi::attuale() == testi::ITALIANO ? L"Programmi\0*.exe;*.com;*.bat;*.cmd;*.msc;*.lnk\0Tutti i file\0*.*\0"
+                                                          : L"Programs\0*.exe;*.com;*.bat;*.cmd;*.msc;*.lnk\0All files\0*.*\0";
+    of.lpstrFile = file; of.nMaxFile = MAX_PATH;
+    of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    rDialogo = true;
+    const bool scelto = GetOpenFileNameW(&of) != FALSE;
+    rDialogo = false;
+    SetForegroundWindow(pannello);
+    if (scelto) { rTesto = std::wstring(L"\"") + file + L"\""; rSel = -1; rErrore.clear(); filtraEsegui(); }
+    pDirty = true;
 }
 
 inline auto Motore::disegnaWifi(bool scuro, D2D1_COLOR_F ink) -> void {
@@ -2588,6 +2791,10 @@ inline auto Motore::eseguiPannello(const Elemento& e) -> void {
         case A_W_FONTE:      menuFonte(e.r); break;
         // reti Wi-Fi (wifi.h; issue #24)
         case A_WIFI_RETI:    cambiaVista(P_WIFI, {(e.r.left + e.r.right) / 2, (e.r.top + e.r.bottom) / 2}); break;
+        case A_ESEGUI_RIGA:   if (e.indice >= 0 && e.indice < (int)rRighe.size()) { rTesto = rStoria[rRighe[e.indice]]; rSel = -1; avviaEsegui(false); } break;
+        case A_ESEGUI_AVVIA:  avviaEsegui(false); break;
+        case A_ESEGUI_ADMIN:  avviaEsegui(true); break;
+        case A_ESEGUI_SFOGLIA: sfogliaEsegui(); break;
         case A_WIFI_RADIO:   sis.impostaRadio(1, sis.wifi != 1); wlCercataT = adesso() - 8; pDirty = true; break;   // (riacceso: si cerca fra 2 s)
         case A_WIFI_RETE:
             if (e.indice >= 0 && e.indice < (int)wlReti.size()) {
@@ -2732,8 +2939,10 @@ inline LRESULT CALLBACK Motore::procPannello(HWND h, UINT m, WPARAM w, LPARAM l)
         case WM_APP + 4: if (d->pannelloTipo != P_NESSUNO && !d->pChiusura) prendiFuoco(h); return 0;
         // ricerca della citta' aperta (widget): i tasti scrivono nel campo. Esc chiude solo la ricerca, Backspace
         // cancella (non torna al centro di controllo), le frecce scelgono il luogo, Invio lo conferma (WM_CHAR)
+        case WM_ESEGUI_ESITO: d->esitoEsegui((DWORD)w, (std::wstring*)l); return 0;   // (avvio dal suo thread, esegui.h)
         case WM_CHAR:
             if (d->pannelloTipo == P_WIDGET && d->wCitta && !d->pChiusura && w != 27) d->carattereCitta((wchar_t)w);
+            if (d->pannelloTipo == P_ESEGUI && !d->pChiusura) d->carattereEsegui((wchar_t)w);
             return 0;
         case WM_TIMER:
             if (w == TIMER_CITTA) {
@@ -2751,13 +2960,14 @@ inline LRESULT CALLBACK Motore::procPannello(HWND h, UINT m, WPARAM w, LPARAM l)
                 }
                 return 0;
             }
+            if (d->pannelloTipo == P_ESEGUI && !d->pChiusura && w != VK_ESCAPE) { d->tastoEsegui(w); return 0; }
             if (w == VK_ESCAPE) d->chiudiTutte(); else if (w == VK_BACK) d->tornaIndietro();
             return 0;
         case WM_SYSKEYDOWN: if (w == VK_LEFT) { d->tornaIndietro(); return 0; } break;
         case WM_CLOSE: d->chiudiTutte(); return 0;   // Alt+F4: come Esc (la finestra non si distrugge, si riusa)
         // il fuoco va altrove (non all'altra carta): si chiudono tutte e due, una dopo l'altra
         case WM_ACTIVATE:
-            if (d->paginaImpostazioni) return 0;
+            if (d->paginaImpostazioni || d->rDialogo) return 0;
             if (LOWORD(w) != WA_INACTIVE && h == d->pannello) d->pFuocoAvuto = true;
             if (LOWORD(w) == WA_INACTIVE && !d->schedaFinestra((HWND)l)) {
                 // primo piano perso appena aperto e senza nessun clic: e' Windows che lo rimbalza, non l'utente che va altrove
