@@ -3986,8 +3986,10 @@ static void controllaWinRimasto() {
 static const ULONG_PTR FIRMA_PROVA_TASTI = 0x464C5054;   // "FLPT": tasti delle prove automatiche (solo con --log)
 static DWORD gFrecciaPresa = 0;   // Win+Su/Giu trattenuto: ripetizioni e rilascio di quella freccia restano qui
 static const UINT WM_VOLUME = WM_APP + 6, WM_PANORAMICA = WM_APP + 7, WM_RICERCA = WM_APP + 8, WM_IMPOSTAZIONI = WM_APP + 9, WM_PANNELLO = WM_APP + 10, WM_CHIUDI_FG = WM_APP + 11;
-// scorciatoie di FluidWin (dalle impostazioni): tasti del volume, Alt+Tab (panoramica), Win+Tab (ricerca)
-static std::atomic<bool> gTastiVolume{false}, gTastoPanoramica{false}, gTastoRicerca{false}, gTastoWin{true};
+// scorciatoie di FluidWin (dalle impostazioni): tasti del volume, Alt+Tab (panoramica), Win+Tab (ricerca), Win+D (il
+// "Mostra il desktop" del dock, animato: segue "Riduzione a icona animata")
+static std::atomic<bool> gTastiVolume{false}, gTastoPanoramica{false}, gTastoRicerca{false}, gTastoWin{true}, gTastoDesktop{false};
+static const UINT WM_MOSTRA_DESKTOP = WM_APP + 20;
 
 // Battito del thread principale: lo aggiornano il ciclo principale a ogni messaggio, un timer ogni 250 ms (anche nei
 // cicli dei menu e dei dialoghi) e ogni fotogramma. Prima solo timer e fotogrammi: WM_TIMER ha la precedenza piu' bassa
@@ -4231,6 +4233,19 @@ static LRESULT CALLBACK suTasto(int code, WPARAM w, LPARAM l) {
             if ((k->vkCode == VK_VOLUME_UP || k->vkCode == VK_VOLUME_DOWN || k->vkCode == VK_VOLUME_MUTE) && gTastiVolume && gLauncherTasto && viva) {
                 if (giu) PostMessageW(gMessaggi, WM_VOLUME, k->vkCode == VK_VOLUME_UP ? 1 : k->vkCode == VK_VOLUME_DOWN ? 2 : 0, 0);
                 return 1;
+            }
+            // Win+D: il "Mostra il desktop" del dock, con l'animazione della riduzione (#56). Quello di Windows riduce
+            // senza niente di pronto e le finestre scendevano senza genio. Una volta per pressione (la ripetizione del
+            // tasto tenuto non alterna di nuovo); la maschera come per Win+Tab, altrimenti al rilascio si apriva lo Start
+            if (k->vkCode == 'D') {
+                static bool dGiu = false;   // (solo il thread del gancio; seguito sempre, anche con Win lasciato prima di D)
+                const bool ripetuto = giu && dGiu;
+                dGiu = giu;
+                if (gWinGiu && gLauncherTasto && gTastoDesktop && gDockOk && viva) {
+                    if (giu && !ripetuto) PostMessageW(gMessaggi, WM_MOSTRA_DESKTOP, 0, 0);
+                    gWinConAltro = true; gWinMaschera = true;
+                    return 1;
+                }
             }
             // Win+Tab: la ricerca di FluidWin. Al rilascio di Win serve la "maschera" (sotto), altrimenti Windows vedrebbe
             // Win premuto e rilasciato da solo e aprirebbe lo Start. (Win+S e Win+Maiusc+S restano di Windows)
@@ -4533,6 +4548,7 @@ static void applicaImpostazioni() {
     gTastoPanoramica = v.winTab;
     gTastoRicerca = v.winS;
     gTastoWin = v.tastoWin;
+    gTastoDesktop = v.genio;
     gBanner.accendi(v.banner);
     gMenuDestro = v.menuDestro;
     menu::stile = v.stileMenu;   // (vale dal prossimo menu che si apre)
@@ -4868,6 +4884,7 @@ static LRESULT CALLBACK procMessaggi(HWND h, UINT m, WPARAM w, LPARAM l) {
             logf("panoramica chiusa:%ls", gPanoramica.diag.c_str());
             return 0;
         case WM_RICERCA: logf("ricerca"); gRicerca.apri(); return 0;
+        case WM_MOSTRA_DESKTOP: logf("win+d"); if (gDockOk) gDock.mostraORipristinaDesktop(); return 0;
         case WM_IMPOSTAZIONI: apriImpostazioni(w == 1); return 0;   // (w = 1: come da un menu, dal punto del mouse)
         case WM_PANNELLO: if (gDockOk) gDock.apriPannelloIsola((int)w); return 0;
         case WM_CHIUDI_FG:   // Alt+F4: foto, poi la chiusura normale (quella che farebbe Windows)

@@ -5610,6 +5610,14 @@ private:
         SetTimer(icone, TIMER_DESKTOP, 45, nullptr);
         passoDesktop();
     }
+public:
+    // Win+D (#56): come quello di Windows alterna. Finestre delle app del dock in vista: si riducono; nessuna in vista e
+    // ridotte da prima: si ripristinano
+    void mostraORipristinaDesktop() {
+        if (!finestreDelDock().empty()) mostraDesktop();
+        else if (desktopRipristinabile()) ripristinaDesktop();
+    }
+private:
     void passoDesktop() {
         while (!desktopCoda.empty()) {
             const HWND h = desktopCoda.front();
