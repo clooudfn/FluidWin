@@ -68,6 +68,7 @@
 #include <powrprof.h>
 #include "notifiche.h"
 #include "menu.h"
+#include "menux.h"
 #include "notch.h"
 #include "comodita.h"
 #include "mixer.h"
@@ -896,7 +897,15 @@ public:
             // (solo se il pannello aveva avuto il primo piano e Windows non glielo ha rimbalzato via: su alcuni PC non glielo
             // da' mai o lo toglie subito, e prima si richiudeva da solo dopo 0,6 s. Li' lo chiude un clic fuori, vedi
             // controllaClicFuori, o Esc)
-            if (adesso() - pT0 > 0.6 && pFuocoAvuto && !pRipreso) chiudiTutte();
+            if (adesso() - pT0 > 0.6 && pFuocoAvuto && !pRipreso) {
+                // Aperto da tastiera (Win+X) con un'app davanti: il primo piano preso agganciandosi a lei puo' tornarle
+                // allo sgancio senza che arrivi WM_ACTIVATE, e da qui il pannello si chiudeva dopo un secondo (PR #74).
+                // Appena aperto e davanti c'e' ancora l'app di prima: non e' l'utente che va altrove, si riprende una volta
+                if (!pChiusura && primaDelPannello && GetForegroundWindow() == primaDelPannello && adesso() - pT0 < 2.0) {
+                    pRipreso = true; scrivi("centro di controllo: primo piano tornato all'app di prima, lo riprende");
+                    prendiFuoco(pannello);
+                } else chiudiTutte();
+            }
         }
         // Impostazioni dentro il centro di controllo: la loro finestra e' figlia del pannello e non riceve WM_ACTIVATEAPP,
         // e WM_ACTIVATE e la rete qui sopra le lasciano stare; cosi' un clic su un'altra app non chiudeva piu' il centro
@@ -3970,7 +3979,7 @@ private:
     }
 
     // ---- pannelli in stile iOS (al posto di quelli di Windows, che si agganciano alla barra e la fanno risalire) ----
-    enum { P_NESSUNO, P_SFONDO, P_CONTROLLO, P_NOTIFICHE, P_WIDGET, P_MIXER, P_APPUNTI, P_WIFI };
+    enum { P_NESSUNO, P_SFONDO, P_CONTROLLO, P_NOTIFICHE, P_WIDGET, P_MIXER, P_APPUNTI, P_WIFI, P_MENUX };
     // reti Wi-Fi (vista P_WIFI, wifi.h): ultima copia del thread, per il disegno
     wifi::Wifi wlan;
     std::vector<wifi::Rete> wlReti;
@@ -3983,6 +3992,11 @@ private:
     float altezzaWifi() const;
     int righeWifi() const;   // reti che entrano nella vista (stesso numero per altezza, disegno e zone)
     void disegnaWifi(bool scuro, D2D1_COLOR_F ink);
+    // menu Win+X (vista P_MENUX, menux.h): voce scelta con la tastiera (0 nessuna)
+    int mxSel = 0;
+    float altezzaMenuX() const;
+    void disegnaMenuX(bool scuro, D2D1_COLOR_F ink);
+    void tastoMenuX(WPARAM w);
     void simboloSegnale(float cx, float cy, int livello, D2D1_COLOR_F c);
     void simboloLucchetto(float cx, float cy);
     widget::Dati widD;                   // meteo e notizie (scaricati in un thread a parte)
@@ -3995,7 +4009,7 @@ private:
                   A_MIXER_VOL, A_MIXER_MUTO, A_MIXER_PRED, A_ALTRE_USCITE,
                   A_APPUNTI, A_APPUNTI_VOCE, A_APPUNTI_TOGLI, A_APPUNTI_SVUOTA,
                   A_W_CITTA, A_W_LUOGO, A_W_UNITA, A_W_ANNULLA, A_W_FONTE,
-                  A_WIFI_RETI, A_WIFI_RETE, A_WIFI_RADIO, A_WIFI_SCOLLEGA, A_WIFI_IMPOSTAZIONI, A_WIFI_PRIVACY };
+                  A_WIFI_RETI, A_WIFI_RETE, A_WIFI_RADIO, A_WIFI_SCOLLEGA, A_WIFI_IMPOSTAZIONI, A_WIFI_PRIVACY, A_MENUX };
     // Ricerca della citta' nella scheda del meteo (widget): aperta o no, avanzamento dell'animazione 0..1 (la scheda si
     // allunga e il contenuto cambia), testo scritto, testo gia' chiesto, istante dell'ultimo tasto (si cerca 0,3 s
     // dopo, non a ogni lettera), luoghi trovati con lo stato della ricerca, riga scelta con le frecce. Stanno fuori
@@ -4073,6 +4087,7 @@ private:
     // nuova nasce in un cerchio che si allarga dal punto toccato, mentre quella di prima si allontana (piu' piccola e
     // sfumata) e la finestra cambia altezza con una molla; tornando indietro ("<" nella testata) il cerchio si richiude
     // verso il pulsante da cui era nato e il centro di controllo torna avanti
+    HWND primaDelPannello = nullptr;      // chi era in primo piano quando il pannello si e' aperto (vedi timer)
     bool pRipreso = false;                // primo piano gia' ripreso una volta dopo l'apertura (vedi WM_ACTIVATE)
     bool pFuocoAvuto = false;             // il pannello ha avuto il primo piano almeno una volta da quando e' aperto
     double phVis = 0, phVel = 0;          // altezza che si vede: va verso PH (quella della vista) con una molla
@@ -4858,6 +4873,7 @@ public:
     }
 
     void apriLauncher(bool giochi = false);
+    void apriMenuX() { apriCentro(P_MENUX); }   // Win+X (menux.h); di nuovo Win+X lo chiude
 
 private:
     void chiudiLauncher();
@@ -4915,6 +4931,7 @@ private:
     void menuEnergia(POINT pt);
 
     static void energia(int s);
+
 
     void selezionaVisibile();
 
