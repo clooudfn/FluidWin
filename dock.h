@@ -897,7 +897,15 @@ public:
             // (solo se il pannello aveva avuto il primo piano e Windows non glielo ha rimbalzato via: su alcuni PC non glielo
             // da' mai o lo toglie subito, e prima si richiudeva da solo dopo 0,6 s. Li' lo chiude un clic fuori, vedi
             // controllaClicFuori, o Esc)
-            if (adesso() - pT0 > 0.6 && pFuocoAvuto && !pRipreso) chiudiTutte();
+            if (adesso() - pT0 > 0.6 && pFuocoAvuto && !pRipreso) {
+                // Aperto da tastiera (Win+X) con un'app davanti: il primo piano preso agganciandosi a lei puo' tornarle
+                // allo sgancio senza che arrivi WM_ACTIVATE, e da qui il pannello si chiudeva dopo un secondo (PR #74).
+                // Appena aperto e davanti c'e' ancora l'app di prima: non e' l'utente che va altrove, si riprende una volta
+                if (!pChiusura && primaDelPannello && GetForegroundWindow() == primaDelPannello && adesso() - pT0 < 2.0) {
+                    pRipreso = true; scrivi("centro di controllo: primo piano tornato all'app di prima, lo riprende");
+                    prendiFuoco(pannello);
+                } else chiudiTutte();
+            }
         }
         // Impostazioni dentro il centro di controllo: la loro finestra e' figlia del pannello e non riceve WM_ACTIVATEAPP,
         // e WM_ACTIVATE e la rete qui sopra le lasciano stare; cosi' un clic su un'altra app non chiudeva piu' il centro
@@ -4079,6 +4087,7 @@ private:
     // nuova nasce in un cerchio che si allarga dal punto toccato, mentre quella di prima si allontana (piu' piccola e
     // sfumata) e la finestra cambia altezza con una molla; tornando indietro ("<" nella testata) il cerchio si richiude
     // verso il pulsante da cui era nato e il centro di controllo torna avanti
+    HWND primaDelPannello = nullptr;      // chi era in primo piano quando il pannello si e' aperto (vedi timer)
     bool pRipreso = false;                // primo piano gia' ripreso una volta dopo l'apertura (vedi WM_ACTIVATE)
     bool pFuocoAvuto = false;             // il pannello ha avuto il primo piano almeno una volta da quando e' aperto
     double phVis = 0, phVel = 0;          // altezza che si vede: va verso PH (quella della vista) con una molla

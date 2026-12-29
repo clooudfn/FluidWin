@@ -87,7 +87,7 @@ inline auto Motore::apriPannello(int tipo) -> void {
         const double x = 1.0 - std::pow(1.0 - k, 1.0 / esp);
         pT0 = adesso() - x * durataAperturaCentro();
         pChiusura = false; pAnimazione = true; pDirty = true;
-        SetForegroundWindow(pannello);
+        prendiFuoco(pannello);   // (anche da tastiera, senza un clic nostro: vedi primaDelPannello)
         ordinaPannello();
         return;
     }
@@ -188,6 +188,7 @@ inline auto Motore::apriPannello(int tipo) -> void {
         }
     }
     posizionaPannello(0);
+    primaDelPannello = GetForegroundWindow();   // (prima di SW_SHOW, che attiva il pannello)
     ShowWindow(vetroPannello, centroDalDock ? SW_HIDE : SW_SHOWNOACTIVATE);
     ShowWindow(pannello, SW_SHOW);
     if (registro) { char b[120]; snprintf(b, 120, "pannello %d aperto: visibile %d, rett %ld,%ld-%ld,%ld", tipo, (int)IsWindowVisible(pannello), rettPannello.left, rettPannello.top, rettPannello.right, rettPannello.bottom); scrivi(b); }
