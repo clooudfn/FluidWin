@@ -105,6 +105,8 @@ inline auto Motore::fermaIcone() -> void {
 }
 
 inline auto Motore::sorgenteIcona(const Voce& v) -> std::wstring {
+    // (consent.exe non ha un'icona vera: lo scudo delle impostazioni del controllo account, nella stessa cartella)
+    if (!v.fissata && v.exe == percorsoConsent()) return v.exe.substr(0, v.exe.size() - 11) + L"useraccountcontrolsettings.exe";
     if (v.avvio == AVVIO_PILA) return cartellaDownload();   // l'icona della cartella Download
     if (!v.pacchetto.empty()) return v.pacchetto;             // app di pacchetto fissata (vedi Voce::pacchetto)
     if (!v.ripiego.empty()) return v.ripiego;                 // Squirrel, versione cancellata (vedi Voce::ripiego)
@@ -2269,7 +2271,7 @@ inline auto Motore::apriLauncher(bool giochi) -> void {
     };
     if (lAperto && !lChiusura && lModoGiochi == giochi) { chiudiLauncher(); return; }
     if (lAperto && !lChiusura && lModoGiochi != giochi) {
-        lModoGiochi = giochi;
+        lModoGiochi = giochi; lAzioni++;
         lSopraOrdine = false;
         aggiornaAncora(giochi);
         caricaElenco(giochi);
@@ -2306,7 +2308,7 @@ inline auto Motore::apriLauncher(bool giochi) -> void {
     if (!nessunaScheda()) { if (dopo != 1) { chiudiTutte(); apriDopo(1, giochi ? 1 : 0); } return; }
     primaDelLauncher = GetForegroundWindow();
     query.clear(); filtra(); lSopra = -1; lScroll = 0; lFileH = 0;   // (la sezione dei file riparte chiusa)
-    lAperto = true; lChiusura = false; lScala = 0.12; lVel = 0; lAlfa = 0; lT0 = adesso(); lRegione = false; lRipreso = false;
+    lTasti = 0; lAperto = true; lChiusura = false; lScala = 0.12; lVel = 0; lAlfa = 0; lT0 = adesso(); lRegione = false; lRipreso = false;
     // sopra il dock, al centro; la finestra scende fino all'icona "App" (o "Giochi"). Col dock in alto: sotto, al centro;
     // ai lati: accanto al dock, a meta' altezza. Li' la finestra non arriva all'icona: cresce dal suo bordo piu' vicino all'icona
     const POINT o = origine();
@@ -2350,7 +2352,7 @@ inline auto Motore::apriLauncher(bool giochi) -> void {
 
 inline auto Motore::chiudiLauncher() -> void {
     if (!lAperto || lChiusura) return;
-    lChiusura = true; lDirty = true;
+    lChiusura = true; lDirty = true; lAzioni++;
     lK0 = lK; lTC = adesso();   // (nato dal dock: il vetro rientra da dove e' arrivato)
     if (lRegione) { SetWindowRgn(launcher, nullptr, FALSE); lRegione = false; }   // per rientrare nell'icona serve tutta la finestra
 }
@@ -2360,6 +2362,7 @@ inline auto Motore::nascondiLauncher() -> void {
     if (lAperto && GetForegroundWindow() == launcher && primaDelLauncher && IsWindow(primaDelLauncher) && IsWindowVisible(primaDelLauncher))
         SetForegroundWindow(primaDelLauncher);
     primaDelLauncher = nullptr;
+    lAzioni++;
     if (launcher) ShowWindow(launcher, SW_HIDE);
     if (vetroLauncher) ShowWindow(vetroLauncher, SW_HIDE);
     if (lAperto) lChiusoT = adesso();
@@ -2486,10 +2489,7 @@ inline auto Motore::lanciaGioco(const AppL& a) -> void {
         }
         if (a.comeAdmin && !isUri) verb = L"runas";
     }
-    ShellExecuteW(nullptr, verb, target.c_str(),
-        params.empty() ? nullptr : params.c_str(),
-        a.cartella.empty() ? nullptr : a.cartella.c_str(),
-        SW_SHOWNORMAL);
+    pool::apri(verb, target, params, a.cartella, registro, "giochi");   // (nel pool: vedi pool::apri)
 }
 
 inline auto Motore::alternaPreferitoGioco(const AppL& a) -> void {
@@ -2617,7 +2617,7 @@ inline auto Motore::avviaApp(int i) -> void {
         lanciaGioco(a);
         return;
     }
-    ShellExecuteW(nullptr, L"open", a.avvio.c_str(), a.argomenti.empty() ? nullptr : a.argomenti.c_str(), a.cartella.empty() ? nullptr : a.cartella.c_str(), SW_SHOWNORMAL);
+    pool::apri(L"open", a.avvio, a.argomenti, a.cartella, registro, "launcher");   // (nel pool: vedi pool::apri)
 }
 
 inline auto Motore::rettEnergia() const -> D2D1_RECT_F { return {LW - 64 * dpi, 22 * dpi, LW - 24 * dpi, 62 * dpi}; }
@@ -2629,79 +2629,63 @@ inline auto Motore::rettOrdineGiochi() const -> D2D1_RECT_F {
     return {re.left - gap - w, cy - h * 0.5f, re.left - gap, cy + h * 0.5f};
 }
 
-// Menu di Windows per l'app (lo stesso dello Start), con in cima "Aggiungi al dock"
+// Menu di Windows per l'app (lo stesso dello Start), con in cima "Aggiungi al dock". Lo prepara un thread (destro::corriApp):
+// per certe app la shell ci mette tanto, e intanto FluidWin restava fermo (voce 375)
 inline auto Motore::menuApp(int i, POINT pt) -> void {
     if (i < 0 || i >= (int)filtrate.size()) return;
-    const AppL a = tutteApp[filtrate[i]];
-    IShellItem* it = nullptr;
-    if (FAILED(SHCreateItemFromParsingName(a.avvio.c_str(), nullptr, IID_PPV_ARGS(&it)))) return;
-    IContextMenu* cm = nullptr;
-    it->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(&cm));
-    // eseguibile e AppUserModelID dell'app, per il collegamento nel dock
-    std::wstring exe, id, linkArgs;
-    IShellItem2* it2 = nullptr;
-    if (SUCCEEDED(it->QueryInterface(IID_PPV_ARGS(&it2)))) {
-        LPWSTR s = nullptr;
-        if (SUCCEEDED(it2->GetString(PKEY_Link_TargetParsingPath, &s)) && s) { exe = s; CoTaskMemFree(s); }
-        s = nullptr;
-        if (SUCCEEDED(it2->GetString(PKEY_AppUserModel_ID, &s)) && s) { id = s; CoTaskMemFree(s); }
-        s = nullptr;
-        if (SUCCEEDED(it2->GetString(PKEY_Link_Arguments, &s)) && s) { linkArgs = s; CoTaskMemFree(s); }
-        it2->Release();
+    const AppL& a = tutteApp[filtrate[i]];
+    // gia' chiesto e non ancora arrivato: per la stessa app si aspetta quello (con un'app lenta si riclicca, e ricominciare
+    // ogni volta voleva dire non arrivare mai, con un thread fermo in piu' per ogni clic); per un'altra non serve piu'
+    if (const auto p = lMenuChiesto.lock(); p && !p->risposto) {
+        if (p->app->avvio == a.avvio) { p->pt = pt; p->pressioni = ++lAzioni; return; }
+        p->annullato = true;
     }
-    it->Release();
-    if (!cm) return;
-    const UINT ID_DOCK = 0x7F00, ID_GIOCHI = 0x7EFF;
-    HMENU m = CreatePopupMenu();
-    if (SUCCEEDED(cm->QueryContextMenu(m, 0, 1, ID_GIOCHI - 1, CMF_NORMAL))) {
-        cm->QueryInterface(IID_PPV_ARGS(&menuShell2)); cm->QueryInterface(IID_PPV_ARGS(&menuShell3));
-        // le voci di Windows, disegnate da noi; in cima il nome dell'app e "Aggiungi al dock"
-        std::vector<menu::Voce> voci = {menu::titolo(a.nome), menu::voce(testi::t(L"Aggiungi al dock", L"Add to dock"), ID_DOCK)};
-        if (mostraGiochi) voci.push_back(menu::voce(testi::t(L"Sposta nei giochi", L"Move to Games"), ID_GIOCHI));
-        // "Disinstalla" (la voce di Windows, per le app dello Store e per le altre) in cima, subito visibile
-        UINT idDisinstalla = 0;
-        for (int i = 0; i < GetMenuItemCount(m) && !idDisinstalla; i++) {
-            const UINT id = GetMenuItemID(m, i);
-            if (id == (UINT)-1 || id == 0) continue;
-            wchar_t v[64] = L"";
-            if (SUCCEEDED(cm->GetCommandString(id - 1, GCS_VERBW, nullptr, (LPSTR)v, 64)) && !_wcsicmp(v, L"Uninstall")) idDisinstalla = id;
-        }
-        if (idDisinstalla) voci.push_back(menu::voce(testi::t(L"Disinstalla…", L"Uninstall…"), idDisinstalla));
-        voci.push_back(menu::separatore());
-        for (auto& v : menu::daHmenu(m)) if (v.id != idDisinstalla || v.separatore) voci.push_back(v);
-        // i sottomenu ("Invia a", "Apri con"...) la shell li riempie solo quando stanno per aprirsi
-        auto prepara = [this](HMENU s) {
-            if (menuShell3) { LRESULT r = 0; menuShell3->HandleMenuMsg2(WM_INITMENUPOPUP, (WPARAM)s, 0, &r); }
-            else if (menuShell2) menuShell2->HandleMenuMsg(WM_INITMENUPOPUP, (WPARAM)s, 0);
-        };
-        const UINT cmd = menu::mostra(voci, pt, launcher, false, prepara);
-        if (menuShell3) { menuShell3->Release(); menuShell3 = nullptr; }
-        if (menuShell2) { menuShell2->Release(); menuShell2 = nullptr; }
-        if (cmd == ID_DOCK) {
-            aggiungiAlDock(a.nome, exe, id, a.avvio);
-        } else if (cmd == ID_GIOCHI) {
-            auto el = leggiGiochiAggiunti();
-            const std::wstring target = (linkArgs.empty() && !exe.empty() && esisteFile(exe)) ? exe : a.avvio;
-            const std::wstring tMin = minuscolo(target);
-            bool gia = false;
-            for (const auto& kv : el) if (minuscolo(kv.second) == tMin) { gia = true; break; }
-            if (!gia) {
-                el.push_back({a.nome, target});
-                salvaGiochiAggiunti(el);
-            }
-            leggiTuttiGiochi(true);
-        } else if (cmd > 0) {
-            CMINVOKECOMMANDINFOEX ci{}; ci.cbSize = sizeof(ci); ci.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
-            ci.hwnd = launcher; ci.lpVerb = MAKEINTRESOURCEA(cmd - 1); ci.lpVerbW = MAKEINTRESOURCEW(cmd - 1);
-            ci.nShow = SW_SHOWNORMAL; ci.ptInvoke = pt;
-            cm->InvokeCommand((CMINVOKECOMMANDINFO*)&ci);
-            primaDelLauncher = nullptr;   // ha aperto qualcosa: il primo piano va a quello
-            chiudiLauncher();
-            appDaAggiornare = true;       // "Aggiungi alla barra" e simili cambiano le icone fisse del dock
-        }
+    const auto s = std::make_shared<destro::Sessione>();
+    s->pt = pt; s->destinatario = launcher; s->messaggio = WM_MENU_APP; s->radice = launcher;
+    if (registro) s->registro = registro;
+    s->da = GetTickCount64(); s->pressioni = ++lAzioni;
+    s->app = std::make_unique<destro::App>();
+    s->app->nome = a.nome; s->app->avvio = a.avvio; s->app->giochi = mostraGiochi;
+    if (destro::comincia(s)) lMenuChiesto = s;
+    else scrivi("menu dell'app: troppi in attesa o thread non partito");
+}
+
+// Risposta del thread di menuApp
+inline auto Motore::suMenuApp(destro::Avviso a, const destro::Presa& s) -> void {
+    s->risposto = true;
+    if (a == destro::A_FALLITO) { scrivi("menu dell'app: Windows non lo da'"); return; }
+    if (a == destro::A_FATTO) { segnaCambiamento(); return; }   // "Aggiungi alla barra" e simili cambiano le icone fisse del dock
+    const bool attuale = lAperto && !lChiusura && lAzioni == s->pressioni;   // (niente altro fatto nell'elenco, dopo quel clic)
+    if (!attuale) {
+        scrivi("menu dell'app: pronto ma non serve piu', non si apre");
+        s->ordina(destro::O_CHIUDI);
+        return;
     }
-    DestroyMenu(m);
-    cm->Release();
+    // un menu si sta ancora chiudendo (questo messaggio arriva dal suo ciclo): si riprova quando e' chiuso
+    if (menu::aperti > 0) { menu::chiudi(); if (!destro::avvisa(s, destro::A_MENU)) s->ordina(destro::O_CHIUDI); return; }
+    const UINT cmd = menu::mostra(s->voci, s->pt, launcher, false, [s](HMENU m) { return s->riempi(m); });
+    if (cmd && cmd != destro::ID_APP_DOCK && cmd != destro::ID_APP_GIOCHI) {
+        s->ordina(destro::O_COMANDO, cmd);
+        primaDelLauncher = nullptr;   // apre qualcosa: il primo piano va a quello, non alla finestra di prima
+        chiudiLauncher();
+        return;
+    }
+    s->ordina(destro::O_CHIUDI);
+    const destro::App& app = *s->app;
+    if (cmd == destro::ID_APP_DOCK) {
+        aggiungiAlDock(app.nome, app.exe, app.id, app.avvio);
+    } else if (cmd == destro::ID_APP_GIOCHI) {
+        auto el = leggiGiochiAggiunti();
+        const std::wstring target = (app.argomenti.empty() && !app.exe.empty() && esisteFile(app.exe)) ? app.exe : app.avvio;
+        const std::wstring tMin = minuscolo(target);
+        bool gia = false;
+        for (const auto& kv : el) if (minuscolo(kv.second) == tMin) { gia = true; break; }
+        if (!gia) {
+            el.push_back({app.nome, target});
+            salvaGiochiAggiunti(el);
+        }
+        leggiTuttiGiochi(true);
+    }
 }
 
 // Collegamento .lnk che punta a un file che non c'e' piu'. Solo quelli con un percorso: quelli delle app dello Store
@@ -5233,6 +5217,9 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
     Motore* d = gIstanza();
     if (!d) return DefWindowProcW(h, m, w, l);
     const float x = (float)GET_X_LPARAM(l), y = (float)GET_Y_LPARAM(l);
+    // (un tasto tenuto premuto si ripete, e Maiusc o Ctrl da soli non fanno niente: non contano)
+    const bool tastoNuovo = (m == WM_KEYDOWN || m == WM_SYSKEYDOWN) && !(l & (1 << 30)) && w != VK_SHIFT && w != VK_CONTROL && w != VK_MENU;
+    if (tastoNuovo || m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MOUSEWHEEL || m == WM_DROPFILES) d->lAzioni++;
     switch (m) {
         case WM_LBUTTONDOWN: {
             // barra di scorrimento: preso il cursore lo si trascina; un clic sul binario salta di una pagina
@@ -5359,16 +5346,20 @@ inline LRESULT CALLBACK Motore::procLauncher(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             return 0;
         }
-        // sottomenu del menu di Windows ("Invia a", "Apri con"...): li disegna lui
-        case WM_INITMENUPOPUP: case WM_DRAWITEM: case WM_MEASUREITEM: case WM_MENUCHAR:
-            if (d->menuShell3) { LRESULT r = 0; if (SUCCEEDED(d->menuShell3->HandleMenuMsg2(m, w, l, &r))) return r; }
-            else if (d->menuShell2) { if (SUCCEEDED(d->menuShell2->HandleMenuMsg(m, w, l))) return m == WM_INITMENUPOPUP ? 0 : TRUE; }
-            break;
+        case WM_MENU_APP: {
+            if (!consegna::riprendi(h, m, (const void*)l)) return 0;
+            const std::unique_ptr<destro::Presa> s((destro::Presa*)l);
+            d->suMenuApp((destro::Avviso)w, *s);
+            return 0;
+        }
+        // (i primi tre tasti di ogni apertura, per il registro: come arriva, mai quale)
+        case WM_SYSKEYDOWN: case WM_SYSCHAR: d->primoTasto(m); break;
         case WM_MOUSEWHEEL:
             d->lSelTastiera = false;   // (la rotella ha la precedenza sulla scelta da tastiera)
             d->lScrollObj = std::clamp(d->lScrollObj - GET_WHEEL_DELTA_WPARAM(w) / (double)WHEEL_DELTA * d->lCellaH() * 0.9, 0.0, d->lScrollMax());
             d->lDirty = true; return 0;
         case WM_CHAR:
+            d->primoTasto(m);
             if (w == 27) d->chiudiLauncher();
             // Invio: con una ricerca la prima trovata (o quella scelta con le frecce); senza, quella scelta. Una riga dei
             // file scelta con le frecce: quella. Nessuna app trovata: il primo file, se i risultati sono del testo

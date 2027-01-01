@@ -472,6 +472,9 @@ public:
                 else if (w == VK_DOWN || w == VK_UP) vaiASezione((sezione + (w == VK_DOWN ? 1 : SEZIONI - 1)) % SEZIONI);   // frecce: sezioni
                 return true;
             case WM_CLOSE: chiudi(); return true;
+            // Rotella orizzontale (due dita di lato sul touchpad): qui non scorre niente, ma va presa. Lasciata a DefWindowProc
+            // passa alla finestra madre: nel dock e' il centro di controllo, che la rimanda qui, e il giro finiva lo stack (#89)
+            case WM_MOUSEHWHEEL: return true;
             case WM_MOUSEWHEEL:   // sezione Cursore: l'elenco dei pacchetti scorre (non ci stanno tutti: R20261114-141207-S7)
                 if (sezione != S_CURSORE && !morph) {   // le altre: tutta la sezione, una riga (60 px) per scatto
                     const float prima = scorriSez;

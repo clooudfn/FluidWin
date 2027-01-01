@@ -17,7 +17,7 @@ FluidWin ist eine kostenlose Open-Source-Erweiterung für den Desktop. Sie gesta
 
 Portabel · Keine Administratorrechte nötig · Keine Änderungen an Windows-Systemdateien
 
-[So probierst du FluidWin aus](#so-probierst-du-fluidwin-aus) · [So beendest du FluidWin](#so-beendest-du-fluidwin) · [Neu in 1.6.3](#neu-in-163)
+[So probierst du FluidWin aus](#so-probierst-du-fluidwin-aus) · [So beendest du FluidWin](#so-beendest-du-fluidwin) · [Neu in 1.6.4](#neu-in-164)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Ein Fenster minimiert sich ins Dock und kommt wieder daraus hervor">
@@ -145,20 +145,21 @@ FluidWin-Hintergrundbilder auswählen.
 
 … und vieles mehr.
 
-## Neu in 1.6.3
+## Neu in 1.6.4
 
-Die Fensteranordnung hilft dir jetzt, den ganzen Bildschirm zu füllen (#79).
+Korrekturen für die in 1.6.3 gemeldeten Probleme und ein paar Neuerungen.
 
-- **Restlichen Platz füllen:** Nach dem Anordnen eines Fensters zeigt der freie Platz deine anderen Fenster. Klicke
-  auf eines, und es nimmt den Platz ein; danach ist der nächste freie Platz an der Reihe. Unter **Animationen** in
-  den Einstellungen kannst du das ausschalten.
-- **Layouts beim Ziehen:** Halte kurz am oberen Bildschirmrand an, um Hälften, Drittel oder Viertel zu wählen. Auch
-  der Rand zwischen zwei Bildschirmen funktioniert jetzt.
-- **Vorschauen minimierter Fenster** zeigen das letzte Bild des Fensters, wenn es mit der Animation von FluidWin
-  minimiert wurde.
-- **Korrekturen:** Schnelles Ziehen an den oberen Rand funktioniert jetzt zuverlässig, **Esc** bricht das Anordnen
-  beim Ziehen ab, und die Übersicht öffnet sich nicht mehr, nachdem du ein Fenster in der linken oberen Ecke
-  angeordnet hast.
+- **Apps, die scheinbar nicht starteten,** öffnen sich jetzt: Einige Ladebildschirme blieben unsichtbar, zum Beispiel
+  bei Photoshop und The Forest.
+- **Tastatursprache im Notch:** Wechsle sie mit **Alt+Umschalt** oder **Win+Leertaste**, und der Notch zeigt die neue
+  an (#92).
+- **Administratoranfragen,** die Windows minimiert in der Taskleiste lässt, zeigen jetzt einen Hinweis, damit du sie
+  nicht mehr übersiehst.
+- **Übersicht und virtuelle Desktops:** Die Übersicht aktualisiert sich, wenn du bei geöffneter Übersicht den Desktop
+  wechselst (#83).
+- **Korrekturen:** Seitliches Scrollen in den Einstellungen bringt FluidWin nicht mehr zum Absturz (#89), langsame
+  Rechtsklickmenüs und App-Starts blockieren es nicht mehr, und die Windows-Taskleiste blitzt auf einem zweiten
+  Bildschirm nicht mehr auf, wenn du ein Fenster minimierst.
 
 > Wenn die Animationen mit einer NVIDIA-Karte auf 60 fps begrenzt wirken, prüfe **Max. Bildfrequenz** in der
 > NVIDIA-Systemsteuerung unter **3D-Einstellungen verwalten**.

@@ -29,7 +29,7 @@ FluidWin is a free, open-source desktop layer that reimagines how you launch app
 
 Portable · No admin rights · No changes to Windows system files
 
-[How to try it](#how-to-try-it) · [How to quit](#how-to-close-it) · [What's new in 1.6.3](#whats-new-in-163)
+[How to try it](#how-to-try-it) · [How to quit](#how-to-close-it) · [What's new in 1.6.4](#whats-new-in-164)
 
 <p align="center">
   <img src="docs/gif/genio.gif" width="560" alt="A window minimizing into the dock and coming back out">
@@ -149,17 +149,20 @@ language (nine of them), the shape of the corners, how the dock glass looks, and
 
 ...and a lot more.
 
-## What's new in 1.6.3
+## What's new in 1.6.4
 
-Snapping now helps you fill the whole screen (#79).
+Fixes for the problems reported in 1.6.3, and a few new touches.
 
-- **Fill the remaining space:** after you snap a window, the free space shows your other windows. Click one and it
-  takes its place, then the next space gets its turn. You can turn this off in the settings, **Animations**.
-- **Layouts while dragging:** rest at the top edge of the screen for a moment to choose halves, thirds or quarters.
-  The edge between two screens now works too.
-- **Previews of minimized windows** show the last picture of the window, when FluidWin's animation minimized it.
-- **Fixes:** quick drags to the top edge snap reliably, **Esc** cancels a snap while you drag, and the overview no
-  longer opens after you snap a window into the top-left corner.
+- **Apps that seemed not to start** now open: some loading screens stayed invisible, for example with Photoshop and
+  The Forest.
+- **Keyboard language in the notch:** change it with **Alt+Shift** or **Win+Space** and the notch shows the new one
+  (#92).
+- **Administrator requests** that Windows leaves minimized on the taskbar now show a notice, so you no longer miss
+  them.
+- **Overview and virtual desktops:** the overview updates when you switch desktop while it is open (#83).
+- **Fixes:** scrolling sideways in the settings no longer crashes FluidWin (#89), slow right-click menus and app
+  launches no longer freeze it, and the Windows taskbar no longer flashes on a second screen when you minimize a
+  window.
 
 > If animations look capped at 60 fps on an NVIDIA card, check **Max Frame Rate** in the NVIDIA Control Panel, under
 > **Manage 3D settings**.

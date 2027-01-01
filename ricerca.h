@@ -532,13 +532,20 @@ private:
                     else if (c == ' ') u += L'+';
                     else { wchar_t h[4]; swprintf(h, 4, L"%%%02X", c); u += h; }
                 }
-                ShellExecuteW(nullptr, L"open", u.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                apriEScrivi(u, "pagina web");
                 break;
             }
             default:
                 if (r.azione == L"*fluidwin") { if (apriImpostazioni) apriImpostazioni(); }
-                else ShellExecuteW(nullptr, L"open", r.azione.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                else apriEScrivi(r.azione, "risultato");
         }
+    }
+    // (nel registro solo il tipo e l'esito, mai cosa si e' cercato o aperto)
+    void apriEScrivi(const std::wstring& cosa, const char* tipo) {
+        const int e = (int)(INT_PTR)ShellExecuteW(nullptr, L"open", cosa.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        const DWORD err = GetLastError();
+        char b[120]; snprintf(b, sizeof b, e > 32 ? "ricerca: %s, aperto" : "ricerca: %s, NON aperto (esito %d, errore %lu)", tipo, e, err);
+        if (registro) registro(b);
     }
 
     int rigaIn(int px, int py) const {

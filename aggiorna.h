@@ -184,9 +184,15 @@ inline std::atomic<bool>& fermato() { static std::atomic<bool> f{false}; return 
 // ---- rete (WinHTTP, solo HTTPS; i reindirizzamenti di GitHub verso i suoi server dei file li segue WinHTTP) ----
 struct Http {
     HINTERNET s = nullptr, c = nullptr, r = nullptr;
+    DWORD errore = 0, stato = 0;   // perche' non e' riuscito: errore di WinHTTP, o la risposta di GitHub (issue #82)
     ~Http() { if (r) WinHttpCloseHandle(r); if (c) WinHttpCloseHandle(c); if (s) WinHttpCloseHandle(s); }
     // true con risposta 200
     bool apri(const std::wstring& host, const std::wstring& percorso, const wchar_t* accetta) {
+        const bool ok = chiedi(host, percorso, accetta);
+        if (!ok && !stato) errore = GetLastError();
+        return ok && stato == 200;
+    }
+    bool chiedi(const std::wstring& host, const std::wstring& percorso, const wchar_t* accetta) {
         s = WinHttpOpen(L"FluidWin", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
         if (!s) return false;
         WinHttpSetTimeouts(s, 8000, 8000, 15000, 30000);
@@ -194,21 +200,20 @@ struct Http {
         r = c ? WinHttpOpenRequest(c, L"GET", percorso.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
         if (!r || fermato()) return false;
         std::wstring h = L"Accept: "; h += accetta;
-        DWORD stato = 0, ls = sizeof(stato);
+        DWORD ls = sizeof(stato);
         return WinHttpSendRequest(r, h.c_str(), (DWORD)-1L, nullptr, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr) &&
-               WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &stato, &ls, WINHTTP_NO_HEADER_INDEX) &&
-               stato == 200;
+               WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &stato, &ls, WINHTTP_NO_HEADER_INDEX);
     }
     // legge tutto (al massimo 'tetto' byte); avanzamento(letti) a ogni pezzo; false se interrotto o oltre il tetto
     bool leggi(std::string& out, size_t tetto, const std::function<bool(size_t)>& avanzamento = nullptr) {
         DWORD n = 0;
         while (true) {
-            if (!WinHttpQueryDataAvailable(r, &n)) return false;   // (rete caduta: la fine regolare e' riuscita con n = 0)
+            if (!WinHttpQueryDataAvailable(r, &n)) { errore = GetLastError(); return false; }   // (rete caduta: la fine regolare e' riuscita con n = 0)
             if (!n) return true;
-            if (fermato() || out.size() + n > tetto) return false;
+            if (fermato() || out.size() + n > tetto) return false;   // (errore resta 0: non e' la rete)
             const size_t prima = out.size(); out.resize(prima + n);
             DWORD letti = 0;
-            if (!WinHttpReadData(r, out.data() + prima, n, &letti) || !letti) { out.resize(prima); return false; }
+            if (!WinHttpReadData(r, out.data() + prima, n, &letti) || !letti) { errore = GetLastError(); if (!errore) errore = ERROR_WINHTTP_CONNECTION_ERROR; out.resize(prima); return false; }
             out.resize(prima + letti);
             if (avanzamento && !avanzamento(out.size())) return false;
         }
@@ -299,10 +304,31 @@ inline bool installa(const Versione& v, std::wstring& perche, const std::functio
     // https://github.com/<percorso>. L'exe resta in memoria finche' non e' controllato: sul disco va solo accanto a
     // quello in uso (stesso disco: si rinomina), niente zip temporaneo e niente tar.exe (issue #63)
     const std::wstring url = daUtf8(v.exe), percorso = url.substr(std::wstring(L"https://github.com").size());
-    Http h; std::string exe;
-    if (!h.apri(L"github.com", percorso, L"application/octet-stream") ||
-        !h.leggi(exe, (size_t)v.misura, [&](size_t n) { if (avanzamento) avanzamento((double)n / v.misura); return true; })) {
-        perche = testi::t(L"Scaricamento non riuscito", L"Download failed"); scrivi("aggiornamenti: scaricamento non riuscito (%zu byte)", exe.size()); return false;
+    // Rete caduta per un momento: fino a tre tentativi, da capo. Prima ce n'era uno solo e l'avviso diceva soltanto
+    // "Scaricamento non riuscito" (issue #82): ora anche il codice, da cui si capisce se e' DNS, proxy, tempo scaduto o
+    // certificato. Una risposta 4xx di GitHub non cambia riprovando (408 e 429 si'). Con una rete che non risponde un
+    // tentativo dura gia' fino a un minuto, e l'avviso intanto non ha tasti: dopo 20 s senza ricevere
+    // niente non se ne comincia un altro. Il tempo passato a scaricare non conta (linea lenta che cade a meta')
+    ULONGLONG t0 = GetTickCount64();
+    std::string exe;
+    for (int giro = 1;; giro++) {
+        Http h; exe.clear();
+        if (h.apri(L"github.com", percorso, L"application/octet-stream") &&
+            h.leggi(exe, (size_t)v.misura, [&](size_t n) { t0 = GetTickCount64(); if (avanzamento) avanzamento((double)n / v.misura); return true; })) {
+            if (exe.size() >= v.misura) break;
+            h.errore = ERROR_WINHTTP_CONNECTION_ERROR;   // (finito prima della misura pubblicata: connessione chiusa a meta')
+        }
+        if (fermato()) return false;
+        if (h.stato == 200 && !h.errore) { exe.assign((size_t)v.misura + 1, 0); break; }   // piu' grande di quello pubblicato: lo dice il controllo qui sotto
+        const bool rifiuto = h.stato && h.stato != 200;
+        scrivi("aggiornamenti: scaricamento non riuscito, tentativo %d (%zu byte, risposta %lu, errore %lu)", giro, exe.size(), h.stato, h.errore);
+        if (giro == 3 || GetTickCount64() - t0 > 20000 || (rifiuto && h.stato < 500 && h.stato != 408 && h.stato != 429)) {
+            wchar_t c[32]; swprintf(c, 32, rifiuto ? L" (HTTP %lu)" : L" (%lu)", rifiuto ? h.stato : h.errore);
+            perche = testi::t(L"Scaricamento non riuscito", L"Download failed"); perche += c;
+            return false;
+        }
+        for (int ms = 0; ms < giro * 1500 && !fermato(); ms += 100) Sleep(100);
+        if (fermato()) return false;
     }
     if (exe.size() != v.misura || sha256(exe) != v.sha256) {
         perche = testi::t(L"Il file scaricato non corrisponde a quello pubblicato", L"The downloaded file doesn't match the published one");
@@ -380,10 +406,15 @@ public:
     std::function<void()> chiuso;        // "Piu' tardi" o "Chiudi"
     std::function<void()> riavvia;       // "Riavvia ora": installata, FluidWin si riavvia solo con questo clic (issue #63)
 
-    enum Stato { PRONTO, SCARICA, ERRORE, FATTO };
+    int secondo = 0;                     // posto nell'angolo: 0 in cima, poi sotto (vedi mettiSotto)
+    void mettiSotto(const Avviso& altro) { if (!visibile()) secondo = altro.visibile() && altro.secondo == 0 ? 1 : 0; }   // (gia' a schermo: resta dov'e')
 
-    void mostra(const Versione& nv, const std::wstring& attuale) {
-        v = nv; ora = attuale; stato = PRONTO; avanz = barra = 0; perche.clear();
+    enum Stato { PRONTO, SCARICA, ERRORE, FATTO, PERMESSI };   // PERMESSI: richiesta di amministratore in attesa
+
+    void mostra(const Versione& nv, const std::wstring& attuale) { v = nv; ora = attuale; apri(PRONTO); }
+    void mostraPermessi() { apri(PERMESSI); }
+    void apri(Stato s) {
+        stato = s; avanz = barra = 0; perche.clear();
         sopra = premuto = -1; luce[0] = luce[1] = 0; uscendo = false;
         if (!fin.fin && !fin.crea(L"FluidWin.Aggiornamento", vetro::procedura<Avviso>, this, false)) return;
         fin.aggiornaTema();
@@ -394,7 +425,7 @@ public:
         RECT lav = a; MONITORINFO mi{}; mi.cbSize = sizeof(mi);
         if (GetMonitorInfoW(mon, &mi)) lav = mi.rcWork;
         w = (int)std::lround(380 * d); h = (int)std::lround(128 * d);
-        x0 = lav.right - w - (int)std::lround(16 * d); y0 = lav.top + (int)std::lround(16 * d);
+        x0 = lav.right - w - (int)std::lround(16 * d); y0 = lav.top + (int)std::lround(16 * d) + secondo * (h + (int)std::lround(10 * d));
         // La scala puo' cambiare tra due avvisi: i formati conservano la misura in pixel precedente.
         if (fDpi != d) for (auto** f : {&fTitolo, &fTesto, &fTasto}) if (*f) { (*f)->Release(); *f = nullptr; }
         if (!fTitolo) {
@@ -438,7 +469,7 @@ public:
                 if (s == 0) { nascondi(); if (chiuso) chiuso(); }                         // piu' tardi / chiudi
                 else if (stato == PRONTO) { avanz = barra = 0; cambia(SCARICA); if (scarica) scarica(); }
                 else if (stato == ERRORE) { ShellExecuteW(nullptr, L"open", v.pagina.c_str(), nullptr, nullptr, SW_SHOWNORMAL); nascondi(); if (chiuso) chiuso(); }
-                else if (stato == FATTO) { nascondi(); if (riavvia) riavvia(); }
+                else if (stato == FATTO || stato == PERMESSI) { nascondi(); if (riavvia) riavvia(); }
                 return true;
             }
             case WM_PAINT: disegna(); return true;
@@ -498,6 +529,7 @@ private:
 
     // tasti: 0 a sinistra (Piu' tardi / Chiudi), 1 a destra (Scarica / Apri la pagina / Riavvia ora)
     const wchar_t* nome(int i) const {
+        if (stato == PERMESSI) return i == 0 ? testi::t(L"Ignora", L"Ignore") : testi::t(L"Mostra", L"Show");
         if (i == 0) return stato == ERRORE ? testi::t(L"Chiudi", L"Close") : testi::t(L"Più tardi", L"Later");
         return stato == ERRORE ? testi::t(L"Apri la pagina", L"Open the page") : stato == FATTO ? testi::t(L"Riavvia ora", L"Restart now") : testi::t(L"Scarica", L"Download");
     }
@@ -523,11 +555,13 @@ private:
         const D2D1_COLOR_F blu = fin.scuro ? D2D1::ColorF(0.40f, 0.68f, 1.0f, 1) : D2D1::ColorF(0.0f, 0.42f, 0.95f, 1);
         wchar_t t[160];
         swprintf(t, 160, testi::t(L"È disponibile FluidWin %ls", L"FluidWin %ls is available"), v.testo.c_str());
+        if (stato == PERMESSI) swprintf(t, 160, L"%ls", testi::t(L"Un'app chiede l'amministratore", L"An app wants administrator access"));
         fin.testo(t, fTitolo, {m, 12 * d, W - m, 36 * d}, ink);
         std::wstring sotto;
         if (stato == PRONTO) { swprintf(t, 160, testi::t(L"Hai la %ls. Si scarica da GitHub, poi scegli tu quando riavviare.", L"You have %ls. It downloads from GitHub, then you choose when to restart."), ora.c_str()); sotto = t; }
         else if (stato == SCARICA) { swprintf(t, 160, testi::t(L"Scaricamento… %d%%", L"Downloading… %d%%"), (int)std::lround(barra * 100)); sotto = t; }
         else if (stato == FATTO) sotto = testi::t(L"Installata: parte al prossimo avvio di FluidWin.", L"Installed: it starts the next time FluidWin starts.");
+        else if (stato == PERMESSI) sotto = testi::t(L"Windows ha lasciato la richiesta in attesa. Aprila per vedere chi la fa e decidere.", L"Windows left the request waiting. Open it to see who is asking and decide.");
         else sotto = perche;
         D2D1_COLOR_F cs = stato == ERRORE ? D2D1::ColorF(0.95f, 0.35f, 0.3f, 1) : tenue; cs.a *= ks;
         fin.testo(sotto, fTesto, {m, 40 * d + sale, W - m, 76 * d + sale}, cs);

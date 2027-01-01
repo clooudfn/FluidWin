@@ -17,7 +17,7 @@ O FluidWin é uma camada gratuita e de código aberto para a área de trabalho q
 
 Portátil · Sem privilégios de administrador · Sem alterações nos arquivos de sistema do Windows
 
-[Como experimentar](#como-experimentar) · [Como fechar](#como-fechar) · [Novidades da versão 1.6.3](#novidades-da-versão-163)
+[Como experimentar](#como-experimentar) · [Como fechar](#como-fechar) · [Novidades da versão 1.6.4](#novidades-da-versão-164)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Uma janela sendo minimizada no dock e saindo dele novamente">
@@ -140,18 +140,20 @@ idioma (são nove), o formato dos cantos, a aparência do vidro do dock e um dos
 
 ...e muito mais.
 
-## Novidades da versão 1.6.3
+## Novidades da versão 1.6.4
 
-O encaixe agora ajuda você a preencher a tela inteira (#79).
+Correções para os problemas relatados na 1.6.3 e algumas novidades.
 
-- **Preencher o espaço restante:** depois de encaixar uma janela, o espaço livre mostra as outras. Clique em uma e
-  ela ocupa o lugar; depois é a vez do próximo espaço. Você pode desativar isso em **Animações**, nas configurações.
-- **Layouts ao arrastar:** pare um instante na borda superior da tela para escolher metades, terços ou quartos. A
-  borda entre duas telas agora também funciona.
-- **As prévias das janelas minimizadas** mostram a última imagem da janela, se ela foi minimizada com a animação do
-  FluidWin.
-- **Correções:** arrastar rápido até a borda superior agora sempre encaixa, **Esc** cancela o encaixe enquanto você
-  arrasta e a visão geral não abre mais depois de encaixar uma janela no canto superior esquerdo.
+- **Os aplicativos que pareciam não iniciar** agora abrem: algumas telas de carregamento ficavam invisíveis, por
+  exemplo com o Photoshop e o The Forest.
+- **Idioma do teclado no notch:** troque com **Alt+Shift** ou **Win+Espaço** e o notch mostra o novo (#92).
+- **As solicitações de administrador** que o Windows deixa minimizadas na barra de tarefas agora mostram um aviso,
+  para você não perdê-las.
+- **Visão geral e áreas de trabalho virtuais:** a visão geral se atualiza se você trocar de área de trabalho enquanto
+  ela está aberta (#83).
+- **Correções:** rolar para os lados nas configurações não fecha mais o FluidWin (#89), menus do botão direito e
+  inicializações lentas não o travam mais e a barra de tarefas do Windows não pisca mais na segunda tela quando você
+  minimiza uma janela.
 
 > Se as animações parecerem limitadas a 60 fps com uma placa NVIDIA, verifique **Taxa máxima de quadros** no Painel de
 > controle da NVIDIA, em **Gerenciar as configurações 3D**.

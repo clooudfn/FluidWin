@@ -29,6 +29,59 @@ inline bool lancia(DWORD (WINAPI* f)(LPVOID), void* p, int priorita = THREAD_PRI
 
 }  // namespace pool
 
+// Avvio di un'app (icona del dock, Win+numero, launcher) con ShellExecute in un thread del pool. Nel thread principale
+// teneva fermi dock e animazioni finche' la shell non aveva finito: 176 ms il primo avvio dello Store dal dock, ~20 ms
+// i successivi (misurato, 2.0.0, capitolo sfarfallii), di piu' con app da cercare e per tutta la richiesta di
+// amministratore ("runas" del launcher). Il permesso di portarsi in primo piano e' del processo che ha ricevuto
+// l'ultimo input (il dock, il launcher), non del thread: l'app aperta viene davanti come prima. COM in STA come vuole
+// ShellExecute; SEE_MASK_NOASYNC perche' COM si chiude subito dopo. SEE_MASK_FLAG_NO_UI come ShellExecuteW prima:
+// un exe che non c'e' piu' falliva in silenzio (codice 2 in 8 ms, provato), senza flag Windows mostrava una finestra
+// d'errore nuova (revisione della voce 303); l'esito va nel registro. Pool non disponibile: qui, come prima
+#include <memory>
+#include <string>
+#include <objbase.h>
+#include <atomic>
+#include <shellapi.h>
+namespace pool {
+inline std::atomic<int> avvii{0};   // avvii in corso: l'uscita li aspetta un po'
+inline void apri(const wchar_t* verbo, std::wstring file, std::wstring arg, std::wstring dir, void (*registro)(const char*) = nullptr, const char* da = nullptr, std::wstring nome = L"") {
+    struct Lavoro { std::wstring verbo, file, arg, dir; void (*registro)(const char*); const char* da; std::wstring nome; };
+    auto* l = new Lavoro{verbo ? verbo : L"open", std::move(file), std::move(arg), std::move(dir), registro, da, std::move(nome)};
+    auto fai = [](LPVOID p) -> DWORD {
+        std::unique_ptr<Lavoro> l((Lavoro*)p);
+        LARGE_INTEGER f{}, t0{}, t1{}; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t0);
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        SHELLEXECUTEINFOW se{}; se.cbSize = sizeof(se);
+        se.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        se.lpVerb = l->verbo.c_str(); se.lpFile = l->file.c_str();
+        se.lpParameters = l->arg.empty() ? nullptr : l->arg.c_str();
+        se.lpDirectory = l->dir.empty() ? nullptr : l->dir.c_str();
+        se.nShow = SW_SHOWNORMAL;
+        const BOOL ok = ShellExecuteExW(&se);
+        const DWORD err = ok ? 0 : GetLastError();
+        if (SUCCEEDED(co)) CoUninitialize();
+        QueryPerformanceCounter(&t1);
+        if (l->registro) {
+            // (il nome solo per le app, quando chi chiama dice da dove (issue #81): dei file dell'utente mai. Senza percorso, che
+            // contiene spesso il nome dell'utente; in UTF-8, con %ls un nome cirillico poteva troncare la riga)
+            char n8[200] = "";
+            if (l->da) {
+                const std::wstring& cosa = l->nome.empty() ? l->file : l->nome;   // (nome: l'exe, quando si apre un collegamento)
+                const std::wstring nome = cosa.substr(cosa.find_last_of(L'\\') + 1);
+                WideCharToMultiByte(CP_UTF8, 0, nome.data(), (int)std::min<size_t>(nome.size(), 60), n8, sizeof n8 - 1, nullptr, nullptr);
+            }
+            char b[340]; snprintf(b, sizeof b, "avvio di un'app: %s in %.1f ms (errore %lu)%s%s%s%s", ok ? "fatto" : "non riuscito", (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart, err,
+                                  l->da ? ", " : "", l->da ? l->da : "", l->da ? ", nome dell'app: " : "", n8);
+            l->registro(b);
+        }
+        avvii--;
+        return 0;
+    };
+    avvii++;
+    if (!lancia(fai, l, THREAD_PRIORITY_NORMAL, true)) fai(l);
+}
+}  // namespace pool
+
 // Oggetti consegnati da un thread di lavoro alla UI con PostMessage(..., lParam = puntatore). Chi posta li registra,
 // chi riceve li riprende: un messaggio con un puntatore mai consegnato (un altro programma che posta lo stesso numero
 // di messaggio, o un duplicato) viene ignorato invece di usare e liberare un indirizzo qualsiasi (R20261121-001416-S1,

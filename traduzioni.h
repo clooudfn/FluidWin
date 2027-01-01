@@ -7,6 +7,11 @@
 namespace traduzioni {
 
 inline constexpr const wchar_t* RIGHE[][8] = {
+    // ---- richiesta di amministratore in attesa ----
+    {L"Ignore", L"Ignorar", L"Ignorer", L"Ignorieren", L"Ignorar", L"تجاهل", L"Yoksay", L"Ignoruj"},
+    {L"An app wants administrator access", L"Una app pide permisos de administrador", L"Une app demande les droits d'administrateur", L"Eine App möchte Administratorrechte", L"Uma app pede acesso de administrador", L"تطبيق يطلب صلاحيات المسؤول", L"Bir uygulama yönetici izni istiyor", L"Aplikacja prosi o uprawnienia administratora"},
+    {L"Windows left the request waiting. Open it to see who is asking and decide.", L"Windows dejó la solicitud en espera. Ábrela para ver quién la hace y decidir.", L"Windows a laissé la demande en attente. Ouvrez-la pour voir qui la fait et décider.", L"Windows hat die Anfrage zurückgestellt. Öffne sie, um zu sehen, wer fragt, und zu entscheiden.", L"O Windows deixou o pedido em espera. Abra-o para ver quem pede e decidir.", L"ترك Windows الطلب قيد الانتظار. افتحه لمعرفة من يطلب واتخاذ القرار.", L"Windows isteği beklemede bıraktı. Kimin istediğini görmek ve karar vermek için aç.", L"System Windows pozostawił prośbę w oczekiwaniu. Otwórz ją, aby zobaczyć, kto pyta, i zdecydować."},
+    {L"Administrator request", L"Solicitud de administrador", L"Demande d'administrateur", L"Administratoranfrage", L"Pedido de administrador", L"طلب المسؤول", L"Yönetici isteği", L"Prośba administratora"},
     {L"Hold Alt and drag the dock to another edge of the screen", L"Mantén Alt y arrastra el dock a otro borde de la pantalla",
      L"Maintenez Alt et faites glisser le dock vers un autre bord de l’écran", L"Alt halten und das Dock an einen anderen Bildschirmrand ziehen",
      L"Segure Alt e arraste o dock para outra borda da tela", L"اضغط Alt مع الاستمرار واسحب الشريط إلى حافة أخرى من الشاشة", L"Alt tuşunu basılı tutup dock'u ekranın başka bir kenarına sürükleyin", L"Przytrzymaj Alt i przeciągnij dock do innej krawędzi ekranu"},

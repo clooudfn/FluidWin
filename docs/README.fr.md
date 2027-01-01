@@ -17,7 +17,7 @@ FluidWin est une surcouche de bureau gratuite et open source qui repense la faç
 
 Portable · Aucun droit administrateur requis · Aucune modification des fichiers système de Windows
 
-[Comment l’essayer](#comment-lessayer) · [Comment le quitter](#comment-le-quitter) · [Nouveautés de la version 1.6.3](#nouveautés-de-la-version-163)
+[Comment l’essayer](#comment-lessayer) · [Comment le quitter](#comment-le-quitter) · [Nouveautés de la version 1.6.4](#nouveautés-de-la-version-164)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Une fenêtre se réduit dans le dock, puis en ressort">
@@ -145,20 +145,21 @@ de FluidWin.
 
 … et bien d’autres choses.
 
-## Nouveautés de la version 1.6.3
+## Nouveautés de la version 1.6.4
 
-L’ancrage vous aide maintenant à remplir tout l’écran (#79).
+Des corrections pour les problèmes signalés dans la 1.6.3 et quelques nouveautés.
 
-- **Remplir l’espace restant :** après l’ancrage d’une fenêtre, l’espace libre affiche les autres. Cliquez sur l’une
-  d’elles et elle prend sa place, puis c’est au tour de l’espace suivant. Vous pouvez désactiver cette option dans
-  les paramètres, sous **Animations**.
-- **Dispositions pendant le glisser :** arrêtez-vous un instant sur le bord supérieur de l’écran pour choisir des
-  moitiés, des tiers ou des quarts. Le bord entre deux écrans fonctionne maintenant aussi.
-- **Les aperçus des fenêtres réduites** montrent la dernière image de la fenêtre, si elle a été réduite avec
-  l’animation de FluidWin.
-- **Corrections :** un glisser rapide vers le bord supérieur ancre toujours la fenêtre, **Échap** annule l’ancrage
-  pendant le glisser et la vue d’ensemble ne s’ouvre plus après l’ancrage d’une fenêtre dans le coin supérieur
-  gauche.
+- **Les applications qui semblaient ne pas démarrer** s’ouvrent maintenant : certains écrans de chargement restaient
+  invisibles, par exemple avec Photoshop et The Forest.
+- **Langue du clavier dans le notch :** changez-la avec **Alt+Maj** ou **Win+Espace** et le notch affiche la nouvelle
+  (#92).
+- **Les demandes d’administrateur** que Windows laisse réduites dans la barre des tâches affichent maintenant un
+  avis, pour ne plus les manquer.
+- **Vue d’ensemble et bureaux virtuels :** la vue d’ensemble se met à jour si vous changez de bureau pendant qu’elle
+  est ouverte (#83).
+- **Corrections :** le défilement horizontal dans les paramètres ne fait plus planter FluidWin (#89), les menus du
+  clic droit et les lancements lents ne le bloquent plus et la barre des tâches de Windows ne clignote plus sur le
+  second écran quand vous réduisez une fenêtre.
 
 > Si les animations semblent limitées à 60 fps avec une carte NVIDIA, vérifiez **Fréquence d’images maximale** dans le
 > Panneau de configuration NVIDIA, sous **Gérer les paramètres 3D**.

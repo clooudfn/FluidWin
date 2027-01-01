@@ -87,43 +87,12 @@ public:
         // (rifatto se lo schermo ha un'altra scala: prima restava quello della prima apertura, S15)
         if (fTitolo && fDpi != v.dpi) { fTitolo->Release(); fTitolo = nullptr; }
         if (!fTitolo) { fTitolo = v.formato(12.5f * v.dpi, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER); fDpi = v.dpi; }
-        // con Alt+Tab la griglia e' nell'ordine in cui Tab le scorre, come il selettore di Windows: prima quella in primo
-        // piano, poi le altre dalla piu' recente. Nell'ordine di lettura (raccogli) Tab saltava qua e la' nella griglia.
-        // Dall'angolo resta l'ordine di lettura, con meno incroci mentre le finestre si dispongono
-        if (daAltTab) {
-            std::stable_sort(el.begin(), el.end(), [](const Elemento& a, const Elemento& b) { return a.z < b.z; });
-            const HWND fg = GetAncestor(GetForegroundWindow(), GA_ROOT);
-            auto it = std::find_if(el.begin(), el.end(), [&](const Elemento& e) { return e.h == fg; });
-            if (it != el.end()) std::rotate(el.begin(), it, it + 1);
-        }
-        disponi();
-        // le ridotte non hanno un posto sullo schermo: crescono sul posto nella griglia (da 0,6 a 1) mentre compaiono
-        for (auto& e : el) if (e.ridotta) {
-            const float cx = (e.a.left + e.a.right) / 2, cy = (e.a.top + e.a.bottom) / 2, mw = (e.a.right - e.a.left) * 0.3f, mh = (e.a.bottom - e.a.top) * 0.3f;
-            e.da = {(LONG)std::lround(cx - mw), (LONG)std::lround(cy - mh), (LONG)std::lround(cx + mw), (LONG)std::lround(cy + mh)};
-            e.fin = e.da;
-        }
-        // (nel registro: dove sono le ridotte e se hanno l'icona, per le prove)
-        for (const auto& e : el) if (e.ridotta) {
-            const auto it = iconePx.find(e.h);
-            wchar_t b[96]; swprintf(b, 96, L" ridotta[%d,%d,%d,%d icona %d]", (int)e.a.left, (int)e.a.top, (int)e.a.right, (int)e.a.bottom, it != iconePx.end() && !it->second.px.empty());
-            diag += b;
-        }
-        // dal basso verso l'alto nell'ordine di sovrapposizione: le miniature registrate dopo stanno sopra
-        std::vector<Elemento*> perZ; for (auto& e : el) perZ.push_back(&e);
-        std::sort(perZ.begin(), perZ.end(), [](const Elemento* a, const Elemento* b) { return a->z > b->z; });
-        for (Elemento* e : perZ) if (!e->ridotta && FAILED(DwmRegisterThumbnail(v.fin, e->h, &e->th))) e->th = nullptr;
         prima = GetForegroundWindow();
-        inCorso = true; chiudendo = subito = false; giaDavanti = false; disattivata = false; scelta = nullptr; sopra = -1; k = 0;
-        altTab = daAltTab; ordZ.clear(); GetCursorPos(&mouseInizio);
+        componi(daAltTab, prima);
+        inCorso = true; chiudendo = subito = false; giaDavanti = false; disattivata = false; scelta = nullptr; sopra = -1; k = 0; rifaiT = 0; vuota = false;
+        altTab = daAltTab; ordZ.clear(); mouseInizio = {-99999, -99999}; if (altTab) GetCursorPos(&mouseInizio);
         if (daAltTab) {
-            // Tab va avanti nell'ordine di sovrapposizione (le ultime usate prima), che e' anche quello della griglia;
-            // la finestra in primo piano va in fondo. Si parte da quella usata prima (passi: i Tab gia' premuti)
-            for (size_t i = 0; i < el.size(); i++) ordZ.push_back((int)i);
-            std::sort(ordZ.begin(), ordZ.end(), [this](int a, int b) { return el[a].z < el[b].z; });
-            const HWND fg = GetAncestor(prima, GA_ROOT);
-            auto it = std::find_if(ordZ.begin(), ordZ.end(), [&](int i) { return el[i].h == fg; });
-            if (it != ordZ.end()) std::rotate(it, it + 1, ordZ.end());
+            ordinaTab(prima);
             const int n = (int)ordZ.size();
             sopra = ordZ[(((passi - 1) % n) + n) % n];
             diag += L" ordine:"; for (int i : ordZ) { wchar_t c[48] = L""; GetClassNameW(el[i].h, c, 48); diag += L" "; diag += c; }
@@ -136,11 +105,12 @@ public:
         if (daAltTab) SetForegroundWindow(v.fin); else portaDavanti(v.fin);
         if (GetForegroundWindow() != v.fin) diag += L" (senza primo piano)";
         ciclo();
-        for (auto& e : el) if (e.th) DwmUnregisterThumbnail(e.th);
+        togliMiniature();
         svuota();
         ShowWindow(v.fin, SW_HIDE);
         v.sgonfia();   // (tutto lo schermo: la superficie si riduce finche' resta nascosta)
         inCorso = false;
+        if (scelta && !giaDavanti && altroDesktop(scelta)) { diag += L"; scelta rimasta su un altro desktop"; scelta = nullptr; }
         if (scelta && IsWindow(scelta)) {
             if (!giaDavanti) {
                 if (IsIconic(scelta)) ripristinaAltrui(scelta);   // (vedi vaiDiretta)
@@ -151,8 +121,19 @@ public:
         } else {
             diag += L"; nessuna scelta";
             // (chiusa perche' l'utente ha attivato un'altra app: il primo piano resta a lei, S7)
-            if (!disattivata && prima && IsWindow(prima)) SetForegroundWindow(prima);
+            if (const HWND r = disattivata ? nullptr : rientro()) SetForegroundWindow(r);
         }
+    }
+
+    // Windows ha nascosto o rimesso in vista una finestra ("cloaked"): con la panoramica aperta succede cambiando desktop
+    // virtuale (gesto del touchpad, Ctrl+Win+frecce). L'elenco si faceva solo all'apertura e restava quello del desktop di
+    // prima: sceglierne una riportava la' (issue #83). Si rifa' poco dopo, quando Windows le ha cambiate tutte
+    void velata(HWND h, bool nascosta) {
+        if (!inCorso || chiudendo) return;
+        const bool ceLa = std::any_of(el.begin(), el.end(), [&](const Elemento& e) { return e.h == h; });
+        // (dopo un elenco vuoto l'attesa di rifai non si accorcia: una finestra che poi si scarta, per esempio su un altro
+        // schermo, faceva chiudere prima che arrivassero le altre)
+        if (nascosta ? ceLa : (!ceLa && idonea && idonea(h))) rifaiT = std::max(vuota ? rifaiT : 0ull, GetTickCount64() + 80);
     }
 
     bool messaggio(HWND hw, UINT m, WPARAM w, LPARAM l, LRESULT& r) {
@@ -175,7 +156,7 @@ public:
             case WM_MOUSEMOVE: {
                 // aperta con Alt+Tab: il mouse sceglie solo quando si muove davvero (comparendo sotto il cursore fermo
                 // la finestra riceve comunque un movimento, e la scelta saltava sulla miniatura li' sotto)
-                if (altTab) { POINT c; GetCursorPos(&c); if (c.x == mouseInizio.x && c.y == mouseInizio.y) return true; mouseInizio = {-99999, -99999}; }
+                { POINT c; GetCursorPos(&c); if (c.x == mouseInizio.x && c.y == mouseInizio.y) return true; mouseInizio = {-99999, -99999}; }
                 const int s = elementoIn(GET_X_LPARAM(l), GET_Y_LPARAM(l));
                 if (s != sopra) { sopra = s; disegna(); }
                 return true;
@@ -189,6 +170,8 @@ public:
             }
             case WM_RBUTTONUP: chiudendo = true; scelta = nullptr; return true;
             case WM_KEYDOWN:
+                // (da qui la scelta e' della tastiera: Windows manda un movimento anche a mouse fermo, e la spostava)
+                if (w == VK_TAB || (w >= VK_LEFT && w <= VK_DOWN)) GetCursorPos(&mouseInizio);
                 if (w == VK_ESCAPE) { chiudendo = true; scelta = nullptr; }
                 else if (w == VK_RETURN && sopra >= 0 && sopra < (int)el.size()) { chiudendo = true; scelta = el[sopra].h; }
                 else if (w == VK_TAB && altTab && !ordZ.empty()) {   // Alt+Tab (l = 1: con Maiusc, indietro)
@@ -203,7 +186,8 @@ public:
                 return true;
             // un'altra finestra in primo piano: si chiude senza scegliere. Non se si sta gia' chiudendo con una scelta
             // (Alt lasciato): la scelta si perdeva e si tornava alla finestra di prima
-            case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && inCorso && !chiudendo) { diag += L"; disattivata"; chiudendo = true; scelta = nullptr; disattivata = true; } return true;
+            // (il fuoco va chiesto: aperta dall'angolo, davanti ma senza fuoco, Esc e le frecce non arrivavano)
+            case WM_ACTIVATE: if (LOWORD(w) != WA_INACTIVE) SetFocus(hw); if (LOWORD(w) == WA_INACTIVE && inCorso && !chiudendo) { diag += L"; disattivata"; chiudendo = true; scelta = nullptr; disattivata = true; } return true;
             // schermi cambiati a panoramica aperta (monitor scollegato, risoluzione): posti e misure non valgono piu', e la
             // finestra poteva restare fuori dallo schermo con il ciclo principale fermo qui dentro. Via subito, senza volo
             case WM_DISPLAYCHANGE: if (inCorso) { diag += L"; schermi cambiati"; chiudendo = subito = true; scelta = nullptr; } return true;
@@ -231,10 +215,12 @@ private:
     std::vector<Elemento> el;
     bool altTab = false;        // aperta con Alt+Tab
     std::vector<int> ordZ;      // con Alt+Tab: l'ordine in cui Tab scorre le finestre
-    POINT mouseInizio{};        // con Alt+Tab: dov'era il mouse all'apertura
+    POINT mouseInizio{};        // dov'era il mouse all'apertura con Alt+Tab o all'ultima scelta da tastiera: finche' e' li' non sceglie
     RECT schermo{};
     HWND prima = nullptr, scelta = nullptr;
     bool inCorso = false, chiudendo = false;
+    ULONGLONG rifaiT = 0;      // quando rifare l'elenco (GetTickCount64), 0: niente da rifare (vedi velata)
+    bool vuota = false;        // l'ultimo elenco rifatto era vuoto: si riguarda una volta prima di chiudere (vedi rifai)
     bool subito = false;       // si chiude senza animazione (schermi cambiati)
     bool giaDavanti = false;   // la scelta e' gia' stata portata davanti all'inizio della chiusura (vedi ciclo)
     int sopra = -1;
@@ -265,6 +251,86 @@ private:
         }
         if (SUCCEEDED(co)) CoUninitialize();
         return 0;
+    }
+
+    // le finestre raccolte: ordine, posto nella griglia e miniature. davanti: quella in primo piano prima della panoramica
+    void componi(bool conAltTab, HWND davanti) {
+        // con Alt+Tab la griglia e' nell'ordine in cui Tab le scorre, come il selettore di Windows: prima quella in primo
+        // piano, poi le altre dalla piu' recente. Nell'ordine di lettura (raccogli) Tab saltava qua e la' nella griglia.
+        // Dall'angolo resta l'ordine di lettura, con meno incroci mentre le finestre si dispongono
+        if (conAltTab) {
+            std::stable_sort(el.begin(), el.end(), [](const Elemento& a, const Elemento& b) { return a.z < b.z; });
+            const HWND fg = GetAncestor(davanti, GA_ROOT);
+            auto it = std::find_if(el.begin(), el.end(), [&](const Elemento& e) { return e.h == fg; });
+            if (it != el.end()) std::rotate(el.begin(), it, it + 1);
+        }
+        disponi();
+        // le ridotte non hanno un posto sullo schermo: crescono sul posto nella griglia (da 0,6 a 1) mentre compaiono
+        for (auto& e : el) if (e.ridotta) {
+            const float cx = (e.a.left + e.a.right) / 2, cy = (e.a.top + e.a.bottom) / 2, mw = (e.a.right - e.a.left) * 0.3f, mh = (e.a.bottom - e.a.top) * 0.3f;
+            e.da = {(LONG)std::lround(cx - mw), (LONG)std::lround(cy - mh), (LONG)std::lround(cx + mw), (LONG)std::lround(cy + mh)};
+            e.fin = e.da;
+        }
+        // (nel registro: dove sono le ridotte e se hanno l'icona, per le prove)
+        for (const auto& e : el) if (e.ridotta) {
+            const auto it = iconePx.find(e.h);
+            wchar_t b[96]; swprintf(b, 96, L" ridotta[%d,%d,%d,%d icona %d]", (int)e.a.left, (int)e.a.top, (int)e.a.right, (int)e.a.bottom, it != iconePx.end() && !it->second.px.empty());
+            diag += b;
+        }
+        // dal basso verso l'alto nell'ordine di sovrapposizione: le miniature registrate dopo stanno sopra
+        std::vector<Elemento*> perZ; for (auto& e : el) perZ.push_back(&e);
+        std::sort(perZ.begin(), perZ.end(), [](const Elemento* a, const Elemento* b) { return a->z > b->z; });
+        for (Elemento* e : perZ) if (!e->ridotta && FAILED(DwmRegisterThumbnail(v.fin, e->h, &e->th))) e->th = nullptr;
+    }
+
+    // nascosta da Windows: di solito perche' sta su un altro desktop virtuale
+    static bool altroDesktop(HWND h) {
+        DWORD cl = 0;
+        return SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cl, sizeof(cl))) && cl;
+    }
+
+    // a chi va il primo piano chiudendo senza scegliere: la finestra di prima. Se e' rimasta su un altro desktop riportava
+    // la': allora quella in cima a questo, su qualsiasi schermo, o il desktop se non ce ne sono
+    HWND rientro() const {
+        if (prima && IsWindow(prima) && !altroDesktop(prima)) return prima;
+        if (!prima) return nullptr;
+        for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT))
+            if (IsWindowVisible(h) && !IsIconic(h) && !altroDesktop(h) && (!idonea || idonea(h))) return h;
+        return GetShellWindow();
+    }
+
+    void ordinaTab(HWND davanti) {
+        // Tab va avanti nell'ordine di sovrapposizione (le ultime usate prima), che e' anche quello della griglia;
+        // la finestra in primo piano va in fondo. Si parte da quella usata prima (passi: i Tab gia' premuti)
+        for (size_t i = 0; i < el.size(); i++) ordZ.push_back((int)i);
+        std::sort(ordZ.begin(), ordZ.end(), [this](int a, int b) { return el[a].z < el[b].z; });
+        const HWND fg = GetAncestor(davanti, GA_ROOT);
+        auto it = std::find_if(ordZ.begin(), ordZ.end(), [&](int i) { return el[i].h == fg; });
+        if (it != ordZ.end()) std::rotate(it, it + 1, ordZ.end());
+    }
+
+    void togliMiniature() { for (auto& e : el) { if (e.th) DwmUnregisterThumbnail(e.th); e.th = nullptr; } }
+
+    // desktop cambiato a panoramica aperta (vedi velata): le finestre di quello nuovo, gia' nella griglia. Nessuna: si
+    // chiude, ma solo se non ne arrivano ancora per un po' (Windows prima nasconde le vecchie, poi mostra le nuove)
+    void rifai() {
+        rifaiT = 0;
+        const HWND era = sopra >= 0 && sopra < (int)el.size() ? el[sopra].h : nullptr;
+        togliMiniature();
+        raccogli(altTab);
+        diag += L"; desktop cambiato: " + std::to_wstring(el.size()) + L" finestre";
+        sopra = -1; ordZ.clear();
+        if (el.empty()) {
+            if (vuota) { chiudendo = subito = true; scelta = nullptr; return; }
+            vuota = true; rifaiT = GetTickCount64() + 250;
+            disegna(); return;
+        }
+        vuota = false;
+        const HWND davanti = rientro();
+        componi(altTab, davanti);
+        for (int i = 0; i < (int)el.size(); i++) if (el[i].h == era) sopra = i;
+        if (altTab) { ordinaTab(davanti); if (sopra < 0) sopra = ordZ.front(); }
+        aggiornaMiniature(); disegna();
     }
 
     void svuota() {
@@ -463,6 +529,7 @@ private:
                 if (msg.message == WM_QUIT) { PostQuitMessage((int)msg.wParam); return; }
                 TranslateMessage(&msg); DispatchMessageW(&msg);
             }
+            if (rifaiT && !chiudendo && GetTickCount64() >= rifaiT) rifai();
             if (subito) { k = 0; return; }
             const double t = ora();
             if (chiudendo && tC < 0) {
@@ -471,7 +538,9 @@ private:
                 // chiusura finita, 280-300 ms dopo aver lasciato Alt (misurato), e Alt+Tab sembrava lento. Le ridotte a
                 // icona restano a dopo: ripristinarle fa partire il genio, che a panoramica aperta non si disegna
                 // (WM_ACTIVATE "inattiva" non annulla niente: chiudendo e' gia' vero)
-                if (scelta && IsWindow(scelta) && !IsIconic(scelta)) { portaDavanti(scelta); giaDavanti = true; }
+                // (rimasta sul desktop di prima, scelta appena dopo il cambio e prima di rifai: portarla davanti
+                // riportava la'. La toglie apri, alla fine)
+                if (scelta && IsWindow(scelta) && !IsIconic(scelta) && !altroDesktop(scelta)) { portaDavanti(scelta); giaDavanti = true; }
             }
             // con Alt+Tab animazioni piu' corte (come il selettore di Windows, si usa di corsa)
             const double durApri = altTab ? 0.22 : 0.30, durChiudi = altTab ? 0.20 : 0.26;

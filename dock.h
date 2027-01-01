@@ -68,6 +68,7 @@
 #include <powrprof.h>
 #include "notifiche.h"
 #include "menu.h"
+#include "destro.h"
 #include "notch.h"
 #include "comodita.h"
 #include "mixer.h"
@@ -1985,9 +1986,10 @@ private:
     }
     // apre la voce: il collegamento, il pacchetto o l'exe (con le maiuscole vere anche lui: aperto da un percorso in
     // minuscolo, l'exe vede la sua cartella con maiuscole diverse da quella di lavoro, provato come sopra)
-    static void apriVoce(const Voce& v) {
-        const std::wstring cartella = cartellaDaAprire(v);
-        ShellExecuteW(nullptr, L"open", percorsoVero(daAprire(v)).c_str(), argomentiDaAprire(v), cartella.empty() ? nullptr : cartella.c_str(), SW_SHOWNORMAL);
+    // (in un thread del pool: vedi pool::apri)
+    void apriVoce(const Voce& v) const {
+        const wchar_t* arg = argomentiDaAprire(v);
+        pool::apri(L"open", percorsoVero(daAprire(v)), arg ? arg : L"", cartellaDaAprire(v), registro, "dock");
     }
     // la voce trascinata, senza ambiguita': le aggiunte per collegamento (due collegamenti allo stesso exe, per esempio
     // due profili di un browser, sono due icone: con chiave() si ritrovava l'ultima, R20261120-013029-S1); le altre per
@@ -2253,6 +2255,11 @@ private:
             DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
             auto ef = exeFinestre.find(h);
             if (ef == exeFinestre.end() || ef->second.first != pid) ef = exeFinestre.insert_or_assign(h, std::make_pair(pid, exeProcesso(h))).first;
+            // (la richiesta di amministratore in attesa: l'exe non si puo' leggere, ma si sa qual e'. Vedi altrui.h)
+            if (ef->second.second.empty() && richiestaInAttesa(h)) {
+                ef->second.second = percorsoConsent();
+                nomiExe[ef->second.second] = testi::t(L"Richiesta di amministratore", L"Administrator request");
+            }
             const std::wstring& exe = ef->second.second;
             if (exe.empty()) continue;
             const bool appFrame = exe.find(L"applicationframehost") != std::wstring::npos;
@@ -2262,7 +2269,7 @@ private:
             // app nascosta (PR #20): si aggancia solo a un'app aggiunta alla barra (quelle non si nascondono). Prima il
             // filtro veniva dopo la ricerca, e una nascosta che condivide l'exe con un'altra aperta ci finiva dentro,
             // a seconda dell'ordine delle finestre (R20261120-022133-S1). Le sue finestre restano per "Mostra il desktop"
-            const bool nascosta = eNascosta(exe, id);
+            const bool nascosta = exe != percorsoConsent() && eNascosta(exe, id);
             // prima l'AUMID in tutto l'elenco, poi l'exe: due app web dello stesso browser (AUMID diversi) finivano
             // nella prima icona con quell'exe, e "Chiudi tutte le finestre" prendeva anche l'altra (R20261121-001416-S6).
             // Il ripiego sull'exe resta com'era quando l'AUMID non trova niente (niente icone doppie, issue #2)
@@ -4649,6 +4656,7 @@ private:
     float LW = 0, LH = 0, LEXTRA = 0;      // misure del launcher; sotto, lo spazio fino all'icona da cui esce
     float LHMAX = 0;                       // altezza della sua superficie (LH si adatta allo schermo a ogni apertura)
     HWND primaDelLauncher = nullptr;       // finestra in primo piano prima dell'apertura
+    int lTasti = 0;                        // tasti arrivati da quando e' aperto (solo per il registro)
     bool lRipreso = false;                 // primo piano gia' ripreso una volta dopo l'apertura (vedi WM_ACTIVATE)
     RECT rettLauncher{};                   // il launcher vero e proprio (la finestra arriva piu' in basso, fino all'icona)
     POINT ancora{};                        // icona "App": da qui cresce e qui rientra (coordinate della finestra)
@@ -4699,7 +4707,9 @@ private:
     bool disegnaFileLauncher(bool scuro, D2D1_COLOR_F ink);
     double lFileOp = 1;   // opacita' delle righe dei file: 1 se sono del testo scritto, 0,45 se di uno vecchio (animata)
     bool lSelTastiera = false;   // l'app scelta l'ha scelta la tastiera (si tiene in vista); rotella, barra e testo nuovo no
-    IContextMenu2* menuShell2 = nullptr; IContextMenu3* menuShell3 = nullptr;   // durante il menu di Windows di un'app
+    static const UINT WM_MENU_APP = WM_APP + 34;   // dal thread del menu di un'app (destro::Avviso, lParam: la sua Presa)
+    unsigned lAzioni = 0;   // clic, tasti e chiusure nell'elenco: un menu chiesto prima di uno di questi non serve piu'
+    std::weak_ptr<destro::Sessione> lMenuChiesto;   // l'ultimo menu di un'app chiesto
     // Icone: le prepara un thread a parte (ognuna costa decine di ms), il disegno non le aspetta mai: intanto si
     // vede un segnaposto. Le chiedono il dock (256 px), le app in background (128), il launcher (96) e le notifiche
     // (64); la richiesta e' (percorso, lato). Quando una e' pronta il thread avvisa la finestra del dock, e
@@ -4858,6 +4868,12 @@ public:
     }
 
     void apriLauncher(bool giochi = false);
+    void primoTasto(UINT m) {
+        if (!registro || lTasti++ > 2) return;
+        char b[160]; snprintf(b, 160, "launcher: tasto %d arrivato come %s; alt %d ctrl %d win %d, fuoco %d", lTasti, m == WM_CHAR ? "carattere" : m == WM_SYSKEYDOWN ? "tasto di sistema" : "carattere di sistema",
+                              GetKeyState(VK_MENU) < 0, GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_LWIN) < 0, GetFocus() == launcher);
+        scrivi(b);
+    }
 
 private:
     void chiudiLauncher();
@@ -4887,6 +4903,7 @@ private:
     auto chiudiGiocoInEsecuzione(const AppL& a, bool forza = false) -> void;
 
     void menuApp(int i, POINT pt);
+    void suMenuApp(destro::Avviso a, const destro::Presa& s);
 
     void menuGioco(int i, POINT pt);
 
@@ -5172,6 +5189,7 @@ private:
     std::vector<HKL> lingue;              // in ordine, come le elenca Windows (vuoto o una sola: niente tasto)
     HKL linguaAttuale = nullptr;
     HWND fgLingua = nullptr;              // ultima finestra in primo piano non di FluidWin: il centro di controllo la toglie
+    DWORD tidLingua = 0; int giriLingua = 0;   // thread dell'app davanti di cui si legge la lingua, e da quanti giri e' lui
     std::wstring siglaLingua;             // "ITA", "ENG": come la barra di Windows (ISO 639-2)
 
     static std::wstring localeLingua(HKL k) {
@@ -5239,8 +5257,19 @@ private:
         // dell'app sullo sfondo si aggiorna solo quando torna davanti)
         const bool nostro = fg && GetWindowThreadProcessId(fg, nullptr) == GetCurrentThreadId();
         const HWND da = nostro ? fg : finestraInput((fgLingua && IsWindow(fgLingua)) ? fgLingua : fg);
-        const HKL k = GetKeyboardLayout(da ? GetWindowThreadProcessId(da, nullptr) : 0);
-        if (k && k != linguaAttuale) segnaLingua(k);
+        const DWORD tid = da ? GetWindowThreadProcessId(da, nullptr) : 0;
+        if (!tid) { tidLingua = 0; giriLingua = 0; return; }   // (nessuno davanti: 0 vorrebbe dire la tastiera di FluidWin)
+        const HKL k = GetKeyboardLayout(tid);
+        // Alt+Maiusc e Win+Spazio (issue #92): senza la barra di Windows il cambio non si vedeva da nessuna parte. Solo se
+        // la tastiera e' quella dello stesso thread da un secondo: passando a un'altra app non si e' cambiato niente, e
+        // un'app lenta prende la lingua di Windows un po' dopo essere venuta davanti. Un pannello nostro ricomincia il conto
+        giriLingua = !nostro && tid == tidLingua ? giriLingua + 1 : 0;
+        tidLingua = nostro ? 0 : tid;
+        if (k && k != linguaAttuale) {
+            const bool cambiata = linguaAttuale && giriLingua >= 2;
+            segnaLingua(k);
+            if (cambiata) ilNotch().avviso(nomeLingua(k), sensori::S_LINGUA, -1, true);
+        }
     }
     // la finestra che riceve davvero i tasti (idea della PR #44 di CJKaufman): per le app dello Store il primo piano e'
     // la cornice ApplicationFrameWindow di ApplicationFrameHost, che ha un suo thread (e una sua tastiera); l'app e' la
@@ -5282,6 +5311,7 @@ private:
         // (finestra elevata: UIPI scarta il messaggio; il timer rilegge quella vera)
         if (registro) { char b[192]; snprintf(b, 192, "lingua della tastiera: %ls, primo piano nostro %s, messaggio a %p %s", siglaDi(k).c_str(), nostro ? (attivata ? "cambiato" : "non cambiato") : "no", (void*)a, postata ? "postato" : "non postato"); scrivi(b); }
         if (attivata || postata) segnaLingua(k);
+        tidLingua = 0;   // (scelta da qui, non dalla tastiera: niente avviso se l'app la prende dopo o la rifiuta)
     }
     void linguaSuccessiva() {
         if (lingue.size() < 2) return;
@@ -5826,6 +5856,13 @@ private:
         const bool store = v.avvio.rfind(L"shell:", 0) == 0;
         const bool collegamento = v.fissata && v.avvio.size() > 4 && minuscolo(v.avvio.substr(v.avvio.size() - 4)) == L".lnk";
         std::vector<menu::Voce> voci = {menu::titolo(v.nome)};
+        // richiesta di amministratore in attesa: non e' un'app da fissare, nascondere o aprire di nuovo. Solo "Mostra"
+        if (!v.fissata && v.exe == percorsoConsent()) {
+            voci.push_back(menu::voce(testi::t(L"Mostra", L"Show"), 1));
+            SetForegroundWindow(icone);
+            if (mostraMenu(voci, puntoMenu(pt)) == 1) for (HWND h : v.finestre) if (richiestaInAttesa(h)) { portaDavanti(h); break; }
+            return;
+        }
         // con piu' finestre, le finestre per titolo (dalla piu' recente; spuntata quella in primo piano): una si sceglie
         // e viene davanti. Il clic sull'icona porta solo quella piu' in alto
         std::vector<HWND> elenco;

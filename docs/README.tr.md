@@ -17,7 +17,7 @@ FluidWin; uygulamaları başlatma, pencereleri yönetme ve Windows 11'i kullanma
 
 Taşınabilir · Yönetici izni gerekmez · Windows sistem dosyalarını değiştirmez
 
-[Nasıl denenir?](#nasıl-denenir) · [Nasıl kapatılır?](#nasıl-kapatılır) · [1.6.3'teki yenilikler](#163teki-yenilikler)
+[Nasıl denenir?](#nasıl-denenir) · [Nasıl kapatılır?](#nasıl-kapatılır) · [1.6.4'teki yenilikler](#164teki-yenilikler)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Dock'a küçülen ve oradan geri çıkan bir pencere">
@@ -108,14 +108,15 @@ Basit bölümlere ayrılan ayarlardan her özelliği açıp kapatabilirsiniz. Do
 
 ...ve çok daha fazlası.
 
-## 1.6.3'teki yenilikler
+## 1.6.4'teki yenilikler
 
-Pencere yerleştirme artık tüm ekranı doldurmanıza yardımcı oluyor (#79).
+1.6.3 için bildirilen sorunların düzeltmeleri ve birkaç yenilik.
 
-- **Kalan alanı doldur:** Bir pencereyi yerleştirdikten sonra boş alan diğer pencerelerinizi gösterir. Birine tıkladığınızda oraya yerleşir, ardından sıradaki boş alana geçilir. Bunu ayarlardaki **Animasyonlar** bölümünden kapatabilirsiniz.
-- **Sürüklerken düzenler:** Yarım, üçte bir veya çeyrek seçmek için ekranın üst kenarında kısa bir an bekleyin. Artık iki ekran arasındaki kenar da çalışıyor.
-- **Simge durumuna küçültülmüş pencerelerin önizlemeleri**, pencere FluidWin animasyonuyla küçültüldüyse son görüntüsünü gösterir.
-- **Düzeltmeler:** Üst kenara hızlı sürükleme artık her zaman çalışıyor, sürüklerken **Esc** yerleştirmeyi iptal ediyor ve bir pencereyi sol üst köşeye yerleştirdikten sonra genel görünüm artık açılmıyor.
+- **Başlamıyor gibi görünen uygulamalar** artık açılıyor: Photoshop ve The Forest gibi uygulamalarda bazı yükleme ekranları görünmez kalıyordu.
+- **Çentikte klavye dili:** Dili **Alt+Shift** veya **Win+Boşluk** ile değiştirdiğinizde çentik yeni dili gösterir (#92).
+- **Yönetici istekleri:** Windows'un görev çubuğunda simge durumunda bıraktığı istekler artık bir uyarı gösterir, böylece gözünüzden kaçmaz.
+- **Genel görünüm ve sanal masaüstleri:** Genel görünüm açıkken masaüstü değiştirirseniz liste güncellenir (#83).
+- **Düzeltmeler:** Ayarlarda yana kaydırmak artık FluidWin'i çökertmiyor (#89), yavaş sağ tık menüleri ve uygulama açılışları onu dondurmuyor ve bir pencereyi küçülttüğünüzde Windows görev çubuğu ikinci ekranda artık yanıp sönmüyor.
 
 > NVIDIA kartla animasyonlar 60 fps ile sınırlı görünüyorsa NVIDIA Denetim Masası'nda **3D ayarlarını yönet** altındaki **Maksimum kare hızı** ayarını kontrol edin.
 

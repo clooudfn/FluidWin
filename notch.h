@@ -196,7 +196,7 @@ public:
         testoAvviso = testo; avvisoAcceso = acceso; simboloAvviso = simbolo; valoreAvviso = valore;
         tOnda = adesso();
         larghezzaAvviso = fOra ? larghezza(testo, fPiccolo ? fPiccolo : fOra) : 160 * dpi;
-        fineAvviso = adesso() + (simbolo == sensori::S_PUNTINA ? 1.6 : 2.5);
+        fineAvviso = adesso() + (simbolo == sensori::S_PUNTINA || simbolo == sensori::S_LINGUA ? 1.6 : 2.5);
         bersagli(); anima();
         return true;
     }
@@ -465,7 +465,7 @@ private:
                 const float testo = std::max({larghezza(app, fPiccolo) + 26 * d, larghezza(nTitolo, fTitolo), larghezza(nTesto, fTesto)});
                 w = std::clamp((NOT_MARGINE + NOT_ICONA + NOT_SPAZIO + NOT_DESTRA) * d + testo, 240 * d, 372 * d);
             }
-            if (s == AVVISO && simboloAvviso != sensori::S_PUNTINA) { w = std::min(w, 316 * d); h = 28 * d; }
+            if (s == AVVISO && simboloAvviso != sensori::S_PUNTINA && simboloAvviso != sensori::S_LINGUA) { w = std::min(w, 316 * d); h = 28 * d; }
         }
         w = std::round(w); h = std::round(h); R = std::round(R);
     }
@@ -1044,6 +1044,7 @@ private:
                 const float cx = x0 + AV_SIMBOLO * d / 2, cy = h / 2;
                 if (simboloAvviso == sensori::S_BATTERIA || simboloAvviso == sensori::S_ALIMENTAZIONE) batteriaSimbolo(cx, cy, a, valoreAvviso, avvisoAcceso);
                 else if (simboloAvviso == sensori::S_CUFFIE) cuffie(cx, cy, a);
+                else if (simboloAvviso == sensori::S_LINGUA) tastiera(cx, cy, a);
                 else puntina(cx, cy, a, avvisoAcceso);
                 const float xt = x0 + (AV_SIMBOLO + AV_SPAZIO) * d;
                 scrivi(testi::latino(testoAvviso), fPiccolo, {xt, 0, std::min(xt + tw + 4 * d, L + w - AV_MARGINE * d / 2), h}, a);
@@ -1151,6 +1152,15 @@ private:
         rt->DrawEllipse({{cx + 3.2f * d, cy + 1.3f * d}, 1.7f * d, 1.7f * d}, pen, 1.1f * d);
         rt->DrawLine({cx - 2 * d, cy - 3 * d}, {cx - 2 * d, cy - 5.5f * d}, pen, 1.0f * d);
         rt->DrawLine({cx + 0.5f * d, cy - 3 * d}, {cx + 0.5f * d, cy - 5.5f * d}, pen, 1.0f * d);
+    }
+
+    // tastiera (lingua cambiata): cornice, una riga di tasti e la barra spaziatrice
+    void tastiera(float cx, float cy, float a) {
+        const float d = dpi;
+        colore(1, 1, 1, a);
+        rt->DrawRoundedRectangle({{cx - 7.5f * d, cy - 5 * d, cx + 7.5f * d, cy + 5 * d}, 2 * d, 2 * d}, pen, 1.3f * d);
+        for (int i = -1; i <= 1; i++) rt->FillEllipse({{cx + (float)i * 3.6f * d, cy - 1.6f * d}, 0.95f * d, 0.95f * d}, pen);
+        rt->DrawLine({cx - 3.2f * d, cy + 2 * d}, {cx + 3.2f * d, cy + 2 * d}, pen, 1.3f * d);
     }
 
     // puntina (sempre in primo piano): accesa piena, spenta barrata

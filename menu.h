@@ -128,10 +128,11 @@ static std::vector<Voce> daHmenu(HMENU m) {
 class Menu {
 public:
     // Mostra il menu con l'angolo in alto a sinistra in pt (o sopra pt, se versoAlto); restituisce l'id scelto.
-    // prepara(sottomenu) viene chiamata prima di aprire un sottomenu preso da un HMENU (la shell li riempie li').
+    // prepara(sottomenu) viene chiamata prima di aprire un sottomenu preso da un HMENU (la shell li riempie li'); false: non
+    // ancora pronto, la si richiama a ogni giro finche' lo e' (chi la fa sveglia il ciclo con un messaggio).
     static UINT mostra(const std::vector<Voce>& voci, POINT pt, HWND proprietario, bool versoAlto = false,
-                       std::function<void(HMENU)> prepara = nullptr) {
-        Menu m(voci, proprietario, prepara);
+                       std::function<bool(HMENU)> prepara = nullptr) {
+        Menu m(voci, proprietario, std::move(prepara));
         return m.esegui(pt, versoAlto, nullptr);
     }
 
@@ -139,7 +140,7 @@ private:
     std::vector<Voce> voci;
     std::vector<D2D1_RECT_F> rett;
     HWND fin = nullptr, proprietario = nullptr;
-    std::function<void(HMENU)> prepara;
+    std::function<bool(HMENU)> prepara;
     // rt: quello su cui si disegna; hrt e' lo stesso oggetto per lo stile 0 (serve per Resize), nullo per il vetro
     ID2D1Factory* f2d = nullptr; ID2D1RenderTarget* rt = nullptr; ID2D1HwndRenderTarget* hrt = nullptr; ID2D1SolidColorBrush* pen = nullptr;
     IDWriteFactory* fdw = nullptr; IDWriteTextFormat *fmt = nullptr, *fmtTitolo = nullptr;
@@ -169,6 +170,15 @@ private:
         const POINT c = aCorpo(s);
         if (!PtInRect(&cr, s) || voceIn(c.x, c.y) != sopra) { tSopra = 0; return false; }   // (arrivata con la tastiera: niente)
         tSopra = 0; apriSotto(sopra); return true;
+    }
+    // sottomenu chiesto a chi lo riempie e non ancora pronto: si apre appena lo e', se la voce scelta e' ancora quella
+    int atteso = -1;
+    bool sottoPronto() {
+        if (atteso < 0) return false;
+        const int i = atteso;
+        if (fine || aperto >= 0 || sopra != i) { atteso = -1; return false; }
+        if (!prepara(voci[i].sotto)) return false;
+        atteso = -1; apriSotto(i); return true;
     }
     bool inSotto = false;
     // riga dei pulsanti in cima e freccia in fondo che allunga il menu con le voci "extra"
@@ -209,7 +219,7 @@ private:
     bool mPill = false, mBarra = false, ridisegna = false;
     POINT mouse{-100000, -100000};              // ultimo punto del mouse (coordinate del corpo), per il riflesso
 
-    Menu(const std::vector<Voce>& v, HWND p, std::function<void(HMENU)> pr) : voci(v), proprietario(p), prepara(pr) {}
+    Menu(const std::vector<Voce>& v, HWND p, std::function<bool(HMENU)> pr) : voci(v), proprietario(p), prepara(std::move(pr)) {}
     ~Menu() {
         for (ID2D1Bitmap* b : immagini) if (b) b->Release();
         liberaVetro();
@@ -1079,7 +1089,7 @@ private:
     void apriSotto(int i) {
         HMENU hs = voci[i].sotto;
         const double tp0 = liquido::ora();
-        if (prepara) prepara(hs);
+        if (prepara && !prepara(hs)) { atteso = i; if (registro) registro("menu: sottomenu chiesto a chi lo riempie"); return; }
         auto sv = daHmenu(hs);
         if (registro) { char b[80]; snprintf(b, 80, "menu: sottomenu preparato in %.1f ms", (liquido::ora() - tp0) * 1000); registro(b); }
         if (sv.empty()) return;
@@ -1164,6 +1174,7 @@ private:
             if (padre && tAltrove) controllaPadre();
             if (chiudiTutti) { fine = true; scelta = 0; }   // chiusi tutti da fuori (vedi menu::chiudi)
             if (fine) break;
+            if (sottoPronto()) continue;
             if (sottoDaAprire()) continue;   // mouse fermo su una voce col sottomenu
             if (espanso && kEsp < 1) { passoEspansione(); if (MsgWaitForMultipleObjectsEx(0, nullptr, 8, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_TIMEOUT) continue; }
             // vetro: apertura a molla, pillola, riflesso. Un fotogramma ogni 8 ms circa finche' qualcosa si muove, in
@@ -1342,8 +1353,8 @@ private:
 };
 
 static UINT mostra(const std::vector<Voce>& voci, POINT pt, HWND proprietario, bool versoAlto = false,
-                   std::function<void(HMENU)> prepara = nullptr) {
-    return Menu::mostra(voci, pt, proprietario, versoAlto, prepara);
+                   std::function<bool(HMENU)> prepara = nullptr) {
+    return Menu::mostra(voci, pt, proprietario, versoAlto, std::move(prepara));
 }
 
 } // namespace menu

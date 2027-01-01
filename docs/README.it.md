@@ -17,7 +17,7 @@ FluidWin è un'app gratuita e open source che si sovrappone al desktop di Window
 
 Portatile · Nessun diritto di amministratore · Nessuna modifica ai file di sistema di Windows
 
-[Come provarlo](#come-provarlo) · [Come chiuderlo](#come-chiuderlo) · [Novità della 1.6.3](#novità-della-163)
+[Come provarlo](#come-provarlo) · [Come chiuderlo](#come-chiuderlo) · [Novità della 1.6.4](#novità-della-164)
 
 <p align="center">
   <img src="gif/genio.gif" width="560" alt="Una finestra si minimizza nel dock e poi ne riemerge">
@@ -108,14 +108,15 @@ Puoi attivare o disattivare ogni funzione dalle impostazioni, suddivise in sempl
 
 …e molto altro.
 
-## Novità della 1.6.3
+## Novità della 1.6.4
 
-L'affiancamento ora ti aiuta a riempire tutto lo schermo (#79).
+Le correzioni ai problemi segnalati nella 1.6.3 e qualche novità.
 
-- **Riempi lo spazio rimasto:** dopo aver affiancato una finestra, lo spazio libero mostra le altre. Cliccane una e va al suo posto, poi si passa allo spazio successivo. Si può spegnere nelle impostazioni, alla voce **Animazioni**.
-- **Disposizioni mentre trascini:** fermati un attimo sul bordo superiore dello schermo per scegliere metà, terzi o quarti. Ora funziona anche il bordo fra due schermi.
-- **Le anteprime delle finestre ridotte a icona** mostrano l'ultima immagine della finestra, se è stata ridotta con l'animazione di FluidWin.
-- **Correzioni:** trascinando in fretta sul bordo superiore l'affiancamento funziona sempre, **Esc** lo annulla mentre trascini e la panoramica non si apre più dopo aver affiancato una finestra nell'angolo in alto a sinistra.
+- **Le app che sembravano non partire** ora si aprono: alcune schermate di caricamento restavano invisibili, per esempio con Photoshop e The Forest.
+- **Lingua della tastiera nel notch:** cambiala con **Alt+Maiusc** o **Win+Spazio** e il notch mostra quella nuova (#92).
+- **Le richieste di amministratore** che Windows lascia ridotte a icona nella barra ora mostrano un avviso, così non ti sfuggono più.
+- **Panoramica e desktop virtuali:** la panoramica si aggiorna se cambi desktop mentre è aperta (#83).
+- **Correzioni:** scorrere di lato nelle impostazioni non fa più chiudere FluidWin (#89), i menu del tasto destro e gli avvii lenti non lo bloccano più e la barra di Windows non lampeggia più sul secondo schermo quando riduci una finestra.
 
 > Se con una scheda NVIDIA le animazioni sembrano ferme a 60 fps, controlla **Frequenza fotogrammi massima** nel Pannello di controllo NVIDIA, in **Gestisci impostazioni 3D**.
 

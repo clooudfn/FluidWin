@@ -7,7 +7,10 @@
 // viste; qui si trova l'elemento sotto il mouse (desktop: dalle posizioni delle icone, IFolderView::GetItemPosition;
 // Esplora file: UI Automation), lo si seleziona come farebbe Windows (IFolderView2) e si prende il menu vero della
 // shell (IShellView::GetItemObject -> IContextMenu).
-// Se qualcosa non torna mostra() da' false e FluidWin rimanda il clic a Windows. Maiusc+clic destro: quello di Windows.
+// Se qualcosa non torna FluidWin rimanda il clic a Windows. Maiusc+clic destro: quello di Windows.
+// Ogni chiamata qui dentro aspetta Explorer, senza limite: per certi file la shell impiega 20-40 s a preparare il menu.
+// Percio' ogni clic ha un thread suo (Sessione), che tiene gli oggetti COM dall'inizio alla fine; al thread principale
+// arrivano solo le voci pronte. Prima si faceva tutto li', e intanto dock, tasti e animazioni restavano fermi (voce 374)
 #pragma once
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -24,9 +27,14 @@
 #include <functional>
 #include <algorithm>
 #include <cwctype>
+#include <array>
+#include <atomic>
+#include <memory>
+#include <mutex>
 #include "menu.h"
 #include "testi.h"
 #include "condividi.h"
+#include "pool.h"
 
 namespace destro {
 
@@ -98,12 +106,13 @@ inline IShellView* vistaDi(HWND sotto, bool desktop) {
 // sel: per un elemento, il suo modo di selezionarlo (da liberare), se UI Automation lo da'
 inline int sottoIlPunto(POINT pt, std::wstring& nome, IUIAutomationSelectionItemPattern** sel = nullptr) {
     if (sel) *sel = nullptr;
-    static IUIAutomation* ua = nullptr;
-    if (!ua) CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void**)&ua);
-    if (!ua) return -1;
+    // (non conservata: e' del thread di questo clic, che poi finisce)
+    IUIAutomation* ua = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, __uuidof(IUIAutomation), (void**)&ua)) || !ua) return -1;
     IUIAutomationElement* e = nullptr;
-    if (FAILED(ua->ElementFromPoint(pt, &e)) || !e) return -1;
+    if (FAILED(ua->ElementFromPoint(pt, &e)) || !e) { ua->Release(); return -1; }
     IUIAutomationTreeWalker* tw = nullptr; ua->get_ControlViewWalker(&tw);
+    ua->Release();
     int r = 0;
     for (int livello = 0; livello < 7 && e; livello++) {
         CONTROLTYPEID t = 0; e->get_CurrentControlType(&t);
@@ -206,16 +215,16 @@ inline int simbolo(const std::wstring& verbo, const std::wstring& testo) {
     return 0;
 }
 
-// percorso del file selezionato, se e' uno solo
-inline std::wstring percorsoSelezionato(IFolderView2* fv) {
+// percorso del file selezionato, se e' uno solo. Dalla selezione presa col menu, non da quella di adesso: "Esegui come
+// amministratore" non deve partire su un file scelto mentre la shell preparava il menu
+inline std::wstring percorsoSelezionato(IShellItemArray* a) {
     std::wstring r;
-    IShellItemArray* a = nullptr; DWORD n = 0;
-    if (fv && SUCCEEDED(fv->GetSelection(FALSE, &a)) && a && SUCCEEDED(a->GetCount(&n)) && n == 1) {
+    DWORD n = 0;
+    if (a && SUCCEEDED(a->GetCount(&n)) && n == 1) {
         IShellItem* it = nullptr; LPWSTR s = nullptr;
         if (SUCCEEDED(a->GetItemAt(0, &it)) && it && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &s)) && s) { r = s; CoTaskMemFree(s); }
         if (it) it->Release();
     }
-    if (a) a->Release();
     return r;
 }
 
@@ -300,10 +309,273 @@ inline bool principale(const std::wstring& verbo, const std::wstring& testo, boo
 
 }  // namespace dettagli
 
-// Mostra il menu di FluidWin per un clic destro in pt. proprietario: una finestra di FluidWin per il menu.
+// Un menu contestuale di Windows aperto adesso: su Windows 11 un ospite XAML in primo piano con i suoi pezzi (il menu e
+// la barra dei pulsanti) in finestre che possiede, prima e altrove una finestra #32768
+inline HWND menuWindowsAperto() {
+    const HWND fg = GetForegroundWindow();
+    wchar_t c[64] = L"";
+    if (fg) GetClassNameW(fg, c, 64);
+    struct Cerca { HWND ospite, trovato; } cerca{!wcsncmp(c, L"XamlExplorerHostIslandWindow", 28) ? fg : nullptr, nullptr};
+    EnumWindows([](HWND h, LPARAM l) -> BOOL {
+        Cerca& q = *(Cerca*)l;
+        if (!IsWindowVisible(h)) return TRUE;
+        wchar_t k[16] = L""; GetClassNameW(h, k, 16);
+        if ((q.ospite && GetWindow(h, GW_OWNER) == q.ospite) || !wcscmp(k, L"#32768")) { q.trovato = h; return FALSE; }
+        return TRUE;
+    }, (LPARAM)&cerca);
+    return cerca.trovato;
+}
+
+// Un clic destro, dall'inizio alla fine. Il suo thread (corri) parla con Explorer; il thread principale mostra il menu e
+// gli da' gli ordini. Dopo ogni avviso arrivato il principale deve rispondere con un ordine, o il thread resta in attesa
+enum Avviso { A_FALLITO, A_MENU, A_CONDIVIDI, A_FATTO };   // wParam del messaggio al thread principale (A_FATTO: comando eseguito, solo dall'elenco delle app)
+enum Ordine { O_NIENTE, O_SOTTOMENU, O_COMANDO, O_SENZA_CONDIVIDI, O_CHIUDI };
+inline std::atomic<int> vive{0};        // thread aperti adesso
+inline std::atomic<int> comandi{0};     // comandi in corso dentro FluidWin (non in Explorer): l'uscita li aspetta un po'
+inline std::atomic<int> provaLenta{0};  // prove (--log): millisecondi di attesa in piu' nelle chiamate alla shell
+inline std::atomic<int> provaPrima{0};  // prove (--log): attesa prima della selezione, solo per il prossimo clic
+// Selezionare l'elemento e prendere il suo menu sono piu' chiamate a Explorer: due clic vicini sulla stessa finestra si
+// potevano alternare, e il menu di un file finiva sull'altro (revisione della voce 374). Uno alla volta per finestra
+// (due finestre con lo stesso posto si aspettano soltanto)
+inline std::mutex& turno(HWND radice) { static std::array<std::mutex, 32> t; return t[((UINT_PTR)radice >> 1) % t.size()]; }
+// L'app cliccata nell'elenco delle app: nome, avvio e giochi (con la voce "Sposta nei giochi") li scrive chi chiede il
+// menu, il resto (eseguibile, AppUserModelID e argomenti del collegamento) il thread
+struct App { std::wstring nome, avvio, exe, id, argomenti; bool giochi = false; };
+static const UINT ID_APP_DOCK = 0x7F00, ID_APP_GIOCHI = 0x7EFF;   // voci nostre nel menu di un'app
+struct Sessione {
+    POINT pt{};
+    std::unique_ptr<App> app;   // clic nell'elenco delle app di FluidWin, non in Explorer
+    bool risposto = false;      // (solo del thread principale) il menu di quell'app e' arrivato, o non arrivera'
+    std::atomic<bool> annullato{false};   // chiesto un altro menu: quello di quell'app non serve piu'
+    std::function<void(const char*)> registro;
+    HWND destinatario = nullptr; UINT messaggio = 0;
+    // del thread principale: com'era il PC al momento del clic, per non aprire il menu quando non serve piu'
+    ULONGLONG da = 0, azione = 0; unsigned pressioni = 0; HWND davanti = nullptr;
+    // si e' fatto altro dopo questo clic? (da qualunque thread). Un clic superato non deve piu' toccare la selezione
+    bool (*superato)(const Sessione&) = nullptr;
+    bool vecchio() const { return superato && superato(*this); }
+    // scritti dal thread prima dell'avviso, letti dal principale dopo
+    std::vector<menu::Voce> voci; std::vector<std::wstring> condivisi; HWND radice = nullptr;
+
+    HANDLE sveglia = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    Sessione() = default;
+    Sessione(const Sessione&) = delete;
+    Sessione& operator=(const Sessione&) = delete;
+    ~Sessione() { if (sveglia) CloseHandle(sveglia); }
+
+    // dal thread principale
+    void ordina(Ordine o, UINT cmd = 0) {
+        { std::lock_guard<std::mutex> g(m); ordine = o; comando = cmd; ordinato = GetTickCount64(); }
+        SetEvent(sveglia);
+    }
+    // Un sottomenu della shell si riempie prima di aprirlo. true: riempito. false: chiesto (uno alla volta), e quando e'
+    // pronto un messaggio sveglia il ciclo del menu, che richiede. Non aspetta mai
+    bool riempi(HMENU s) {
+        {
+            std::lock_guard<std::mutex> g(m);
+            if (std::find(pronti.begin(), pronti.end(), s) != pronti.end()) return true;
+            if (sotto) return false;
+            ordine = O_SOTTOMENU; sotto = s;
+        }
+        SetEvent(sveglia);
+        return false;
+    }
+
+    // dal thread del clic
+    Ordine aspetta(UINT& cmd, HMENU& s) {
+        for (;;) {
+            {
+                std::lock_guard<std::mutex> g(m);
+                if (ordine != O_NIENTE) {
+                    Ordine o = ordine; ordine = O_NIENTE; cmd = comando; s = sotto;
+                    // scelto mentre Explorer era fermo su un sottomenu: molto dopo non si esegue piu', chi non ha visto
+                    // succedere niente ha gia' fatto altro
+                    if (o == O_COMANDO && GetTickCount64() - ordinato > 5000) { o = O_CHIUDI; if (registro) registro("tasto destro: comando arrivato troppo tardi, non eseguito"); }
+                    return o;
+                }
+            }
+            // (thread STA: intanto i messaggi di COM devono passare)
+            if (MsgWaitForMultipleObjectsEx(1, &sveglia, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED) return O_CHIUDI;
+            MSG x; while (PeekMessageW(&x, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&x);
+        }
+    }
+    void sottomenuFatto() { { std::lock_guard<std::mutex> g(m); pronti.push_back(sotto); sotto = nullptr; } PostMessageW(destinatario, WM_NULL, 0, 0); }
+private:
+    std::mutex m; Ordine ordine = O_NIENTE; UINT comando = 0; HMENU sotto = nullptr; ULONGLONG ordinato = 0;
+    std::vector<HMENU> pronti;   // sottomenu gia' riempiti (sotto: quello che si sta riempiendo)
+};
+using Presa = std::shared_ptr<Sessione>;
+inline bool avvisa(const Presa& s, Avviso a) {
+    auto* p = new Presa(s);
+    if (consegna::posta(s->destinatario, s->messaggio, a, p)) return true;
+    delete p;
+    return false;
+}
+
+// Un comando puo' tornare prima di aver finito: una finestra non modale sua, o un lavoro che tiene il riferimento di
+// questo thread (SHGetThreadRef, vedi comincia). Senza messaggi, o a thread finito, si perderebbe. prima: il conto del
+// riferimento prima del comando (il menu stesso puo' tenerne uno). nostra: la proprietaria invisibile, se c'e'
+struct Trattenuto { LONG conto = 0; IUnknown* rif = nullptr; LONG adesso() { return InterlockedCompareExchange(&conto, 0, 0); } };
+inline Trattenuto*& trattenuto() { static thread_local Trattenuto* t = nullptr; return t; }
+inline void attendiComando(HWND nostra, LONG prima, const std::function<void(const char*)>& registro) {
+    struct Cerca { HWND nostra; DWORD thread; bool altra; };
+    Trattenuto* const t = trattenuto();
+    const ULONGLONG t0 = GetTickCount64();
+    bool finestra = false, lavoro = false;
+    for (;;) {
+        MSG x; while (PeekMessageW(&x, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&x); DispatchMessageW(&x); }
+        // finestre del comando: di questo thread, o di un altro nostro (la shell apre cosi' certe finestre) ma con la
+        // nostra come proprietaria
+        Cerca c{nostra, GetCurrentThreadId(), false};
+        EnumWindows([](HWND h, LPARAM l) -> BOOL {
+            Cerca* c = (Cerca*)l;
+            DWORD pid = 0;
+            const DWORD th = GetWindowThreadProcessId(h, &pid);
+            if (h == c->nostra || pid != GetCurrentProcessId() || !IsWindowVisible(h)) return TRUE;
+            bool sua = th == c->thread;
+            for (HWND p = GetWindow(h, GW_OWNER); p && c->nostra && !sua; p = GetWindow(p, GW_OWNER)) sua = p == c->nostra;
+            if (sua) { c->altra = true; return FALSE; }
+            return TRUE;
+        }, (LPARAM)&c);
+        // (una finestra la chiude l'utente, quando vuole; un lavoro ha un minuto)
+        const bool lav = t && t->rif && t->adesso() > prima && GetTickCount64() - t0 < 60000;
+        finestra = finestra || c.altra; lavoro = lavoro || lav;
+        // senza finestre la nostra non deve restare davanti: quello che si scrive andrebbe perso
+        if (!c.altra && nostra && IsWindowVisible(nostra)) ShowWindow(nostra, SW_HIDE);
+        if (!c.altra && !lav) break;
+        MsgWaitForMultipleObjectsEx(0, nullptr, 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
+    if ((finestra || lavoro) && registro) {
+        char b[140]; snprintf(b, 140, "tasto destro: comando finito dopo altri %llu ms (finestra %d, lavoro %d)", (unsigned long long)(GetTickCount64() - t0), finestra, lavoro);
+        registro(b);
+    }
+}
+
+// Esegue la voce cmd del menu della shell (dal thread del clic)
+inline HRESULT esegui(IContextMenu* cm, UINT cmd, HWND radice, POINT pt, const std::function<void(const char*)>& registro, HWND nostra = nullptr) {
+    CMINVOKECOMMANDINFOEX ci{}; ci.cbSize = sizeof(ci); ci.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
+    ci.hwnd = radice; ci.lpVerb = MAKEINTRESOURCEA(cmd - 1); ci.lpVerbW = MAKEINTRESOURCEW(cmd - 1);
+    ci.nShow = SW_SHOWNORMAL; ci.ptInvoke = pt;
+    // Il menu di una vista vive in Explorer (cm e' un collegamento: solo quelli hanno IClientSecurity), e li' gira anche
+    // il comando. Se girasse qui, l'uscita lo aspetta e gli appunti devono restare dopo il thread
+    IClientSecurity* lontano = nullptr;
+    const bool qui = FAILED(cm->QueryInterface(IID_PPV_ARGS(&lontano))) || !lontano;
+    if (lontano) lontano->Release();
+    if (qui) { comandi++; ci.fMask |= CMIC_MASK_NOASYNC; }   // (in Explorer no: fermerebbe la sua finestra fino all'avvio finito)
+    const LONG prima = trattenuto() ? trattenuto()->adesso() : 0;
+    const HRESULT hr = cm->InvokeCommand((CMINVOKECOMMANDINFO*)&ci);
+    if (qui) { OleFlushClipboard(); attendiComando(nostra, prima, registro); comandi--; if (registro) registro("tasto destro: comando eseguito dentro FluidWin"); }
+    return hr;
+}
+
+// Il menu di una vista vive in Explorer: Windows ne fa una copia qui, con le icone delle voci, e quelle non le libera piu'
+// nessuno (misurato: +12 oggetti GDI in QueryContextMenu, ancora li' dopo DestroyMenu e l'ultimo Release; il limite di un
+// processo e' 10000). FluidWin disegna icone sue: a menu finito si liberano. Solo per un menu di un altro processo: in
+// uno di questo le icone sono delle estensioni, che le riusano
+inline void iconeDi(HMENU m, std::vector<HBITMAP>& icone, int livello = 0) {
+    for (int i = 0, n = GetMenuItemCount(m); i < n && livello < 6; i++) {
+        MENUITEMINFOW v{}; v.cbSize = sizeof(v); v.fMask = MIIM_BITMAP | MIIM_SUBMENU | MIIM_CHECKMARKS;
+        if (!GetMenuItemInfoW(m, i, TRUE, &v)) continue;
+        for (HBITMAP b : {v.hbmpItem, v.hbmpChecked, v.hbmpUnchecked})
+            if ((UINT_PTR)b > (UINT_PTR)HBMMENU_POPUP_MINIMIZE && b != HBMMENU_CALLBACK && std::find(icone.begin(), icone.end(), b) == icone.end()) icone.push_back(b);   // (sotto: icone di sistema)
+        if (v.hSubMenu) iconeDi(v.hSubMenu, icone, livello + 1);
+    }
+}
+
+// Un sottomenu della shell ("Invia a", "Apri con", "Nuovo") si riempie solo quando sta per aprirsi
+inline void riempiSotto(IContextMenu2* cm2, IContextMenu3* cm3, HMENU s) {
+    if (const int p = provaLenta) Sleep((DWORD)p);
+    if (cm3) { LRESULT r = 0; cm3->HandleMenuMsg2(WM_INITMENUPOPUP, (WPARAM)s, 0, &r); }
+    else if (cm2) cm2->HandleMenuMsg(WM_INITMENUPOPUP, (WPARAM)s, 0);
+}
+
+// Proprietaria per le finestre aperte da un comando dell'elenco delle app: nostra, invisibile, del thread del clic. Con
+// l'elenco stesso, che e' del thread principale, una domanda ("Crea collegamento") lo lasciava disabilitato anche dopo
+// averlo riaperto, e Windows univa l'input dei due thread: un comando fermo poteva fermare anche il principale. Sta
+// davanti, perche' una richiesta di amministratore di chi non e' davanti si apre ridotta a icona (voce 373)
+inline HWND proprietaria(HWND elenco) {
+    RECT r{}; GetWindowRect(elenco, &r);   // (al centro dell'elenco: li' si aprono le domande)
+    const HWND h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, L"STATIC", L"", WS_POPUP, (r.left + r.right) / 2, (r.top + r.bottom) / 2, 1, 1,
+                                   nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!h) return nullptr;
+    SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA);
+    ShowWindow(h, SW_SHOW);
+    SetForegroundWindow(h);
+    return h;
+}
+
+// Il menu di un'app dell'elenco delle app (dock::Motore::menuApp): quello di Windows, con in cima le voci di FluidWin.
+// false: Windows non lo da'
+inline bool corriApp(const Presa& presa) {
+    Sessione& s = *presa;
+    App& a = *s.app;
+    IShellItem* it = nullptr;
+    if (FAILED(SHCreateItemFromParsingName(a.avvio.c_str(), nullptr, IID_PPV_ARGS(&it)))) return false;
+    IContextMenu* cm = nullptr;
+    it->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(&cm));
+    // eseguibile e AppUserModelID dell'app, per il collegamento nel dock
+    IShellItem2* it2 = nullptr;
+    if (SUCCEEDED(it->QueryInterface(IID_PPV_ARGS(&it2)))) {
+        const auto leggi = [it2](const PROPERTYKEY& k, std::wstring& dove) {
+            LPWSTR t = nullptr;
+            if (SUCCEEDED(it2->GetString(k, &t)) && t) { dove = t; CoTaskMemFree(t); }
+        };
+        leggi(PKEY_Link_TargetParsingPath, a.exe); leggi(PKEY_AppUserModel_ID, a.id); leggi(PKEY_Link_Arguments, a.argomenti);
+        it2->Release();
+    }
+    it->Release();
+    if (!cm) return false;
+    bool ok = false;
+    HMENU m = CreatePopupMenu();
+    if (const int p = provaLenta) Sleep((DWORD)p);
+    const HRESULT hrQ = s.annullato ? E_ABORT : cm->QueryContextMenu(m, 0, 1, ID_APP_GIOCHI - 1, CMF_NORMAL);
+    // (come in corri: con un errore di una sola estensione le voci ci sono lo stesso)
+    if (FAILED(hrQ) && s.registro) { char b[100]; snprintf(b, 100, "menu dell'app: la shell risponde 0x%08lx, voci %d", (unsigned long)hrQ, GetMenuItemCount(m)); s.registro(b); }
+    if (SUCCEEDED(hrQ) || GetMenuItemCount(m) > 0) {
+        IContextMenu2* cm2 = nullptr; IContextMenu3* cm3 = nullptr;
+        cm->QueryInterface(IID_PPV_ARGS(&cm2)); cm->QueryInterface(IID_PPV_ARGS(&cm3));
+        // le voci di Windows, disegnate da noi; in cima il nome dell'app e "Aggiungi al dock"
+        s.voci = {menu::titolo(a.nome), menu::voce(testi::t(L"Aggiungi al dock", L"Add to dock"), ID_APP_DOCK)};
+        if (a.giochi) s.voci.push_back(menu::voce(testi::t(L"Sposta nei giochi", L"Move to Games"), ID_APP_GIOCHI));
+        // "Disinstalla" (la voce di Windows, per le app dello Store e per le altre) in cima, subito visibile
+        UINT idDisinstalla = 0;
+        for (int i = 0; i < GetMenuItemCount(m) && !idDisinstalla; i++) {
+            const UINT id = GetMenuItemID(m, i);
+            if (id == (UINT)-1 || id == 0) continue;
+            wchar_t v[64] = L"";
+            if (SUCCEEDED(cm->GetCommandString(id - 1, GCS_VERBW, nullptr, (LPSTR)v, 64)) && !_wcsicmp(v, L"Uninstall")) idDisinstalla = id;
+        }
+        if (idDisinstalla) s.voci.push_back(menu::voce(testi::t(L"Disinstalla…", L"Uninstall…"), idDisinstalla));
+        s.voci.push_back(menu::separatore());
+        for (auto& v : menu::daHmenu(m)) if (v.id != idDisinstalla || v.separatore) s.voci.push_back(v);
+        ok = true;
+        UINT cmd = 0; HMENU daRiempire = nullptr;
+        if (avvisa(presa, A_MENU)) {
+            Ordine o;
+            while ((o = s.aspetta(cmd, daRiempire)) == O_SOTTOMENU) { riempiSotto(cm2, cm3, daRiempire); s.sottomenuFatto(); }
+            if (o == O_COMANDO && cmd > 0) {
+                const HWND padrona = proprietaria(s.radice);
+                const HRESULT hr = esegui(cm, cmd, padrona, s.pt, s.registro, padrona);
+                if (FAILED(hr) && s.registro) { char b[80]; snprintf(b, 80, "menu dell'app: comando non eseguito (0x%08lx)", (unsigned long)hr); s.registro(b); }
+                avvisa(presa, A_FATTO);
+                if (padrona) DestroyWindow(padrona);
+            }
+        }
+        if (cm3) cm3->Release();
+        if (cm2) cm2->Release();
+    }
+    DestroyMenu(m);
+    cm->Release();
+    return ok;
+}
+
+// Prepara il menu di FluidWin per il clic di s, lo consegna e fa quello che si e' scelto.
 // false: non si e' potuto (FluidWin rimanda il clic a Windows)
-inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const char*)>& registro) {
+inline bool corri(const Presa& presa) {
     using namespace dettagli;
+    Sessione& s = *presa;
+    const POINT pt = s.pt;
+    const auto& registro = s.registro;
     // tempi delle parti lente (nel registro): trovare la vista, l'elemento, il menu della shell (estensioni delle app)
     LARGE_INTEGER fq, c0; QueryPerformanceFrequency(&fq); QueryPerformanceCounter(&c0);
     auto ms = [&]() { LARGE_INTEGER c; QueryPerformanceCounter(&c); return (int)((c.QuadPart - c0.QuadPart) * 1000 / fq.QuadPart); };
@@ -318,11 +590,31 @@ inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const c
         return false;
     }
     HWND radice = GetAncestor(sotto, GA_ROOT);
+    s.radice = radice;
+    if (const HWND aperto = menuWindowsAperto()) {
+        // Un menu di Windows ancora aperto (le voci classiche, un'altra app): il clic se l'e' preso il gancio, quindi
+        // Windows non sa di doverlo chiudere. Restava sotto il nostro, che lo mostrava riflesso nel vetro. Si chiude da
+        // solo quando la finestra sotto torna davanti (misurato 13-15 ms); quelli classici con WM_CANCELMODE
+        GUITHREADINFO g{}; g.cbSize = sizeof(g);
+        // (il thread del menu, non quello in primo piano: un menu dell'area di notifica puo' essere di un'app dietro)
+        if (GetGUIThreadInfo(GetWindowThreadProcessId(aperto, nullptr), &g) && (g.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE)) && g.hwndMenuOwner) PostMessageW(g.hwndMenuOwner, WM_CANCELMODE, 0, 0);
+        SetForegroundWindow(radice);
+        const int t0 = ms();
+        bool chiuso = false;
+        while (!(chiuso = !menuWindowsAperto()) && ms() - t0 < 200) Sleep(5);
+        if (chiuso) DwmFlush();   // (via anche dallo schermo, che il vetro sta per copiare)
+        if (registro) { char b[120]; snprintf(b, 120, "tasto destro: menu di Windows aperto, %s in %d ms", chiuso ? "chiuso" : "NON chiuso", ms() - t0); registro(b); }
+    }
     wchar_t rc[64] = L""; GetClassNameW(radice, rc, 64);
     const bool desktop = wcscmp(rc, L"CabinetWClass") != 0;
     IShellView* sv = vistaDi(sotto, desktop);
     if (!sv) { if (registro) registro("tasto destro: vista della shell non trovata, menu di Windows"); return false; }
     tVista = ms();
+    if (const int p = provaPrima.exchange(0)) Sleep((DWORD)p);
+    // (a passi brevi: con Explorer fermo sul clic di prima, uno superato non resta qui ad aspettare)
+    std::unique_lock<std::mutex> mioTurno(turno(radice), std::try_to_lock);
+    while (!mioTurno.owns_lock() && !s.vecchio()) { Sleep(10); (void)mioTurno.try_lock(); }
+    if (s.vecchio()) { sv->Release(); if (registro) registro("tasto destro: clic superato, la selezione non si tocca"); return false; }
     bool ok = false;
     IFolderView2* fv = nullptr;
     sv->QueryInterface(IID_PPV_ARGS(&fv));
@@ -389,6 +681,8 @@ inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const c
     } else {
         IUIAutomationSelectionItemPattern* sel = nullptr;
         cosa = sottoIlPunto(pt, nome, &sel);
+        // (UI Automation guarda lo schermo di adesso: se intanto un'altra finestra ha coperto il punto, l'elemento e' suo)
+        if (cosa >= 0 && (WindowFromPoint(pt) != sotto || s.vecchio())) cosa = -1;
         if (cosa < 0) { if (sel) sel->Release(); if (fv) fv->Release(); sv->Release(); if (registro) registro("tasto destro: punto non riconosciuto, menu di Windows"); return false; }
         // Esplora file: l'elemento lo seleziona direttamente UI Automation, come un clic (gia' selezionato: resta la
         // selezione com'e', anche di piu' file). Prima si cercava il nome fra tutti gli elementi della cartella, uno per
@@ -399,11 +693,12 @@ inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const c
         }
         selClic.p = sel;   // (lo rilascia selClic)
     }
+    int indiceClic = indiceDesktop;   // l'elemento del clic nella vista, quando lo si conosce
     if (cosa == 2) cosa = 1;
     else if (cosa == 1 && indiceDesktop >= 0) {
         DWORD stato = 0; PITEMID_CHILD pid = nullptr;
         if (SUCCEEDED(fv->Item(indiceDesktop, &pid)) && pid) { fv->GetSelectionState(pid, &stato); CoTaskMemFree(pid); }
-        if (!(stato & SVSI_SELECT) && FAILED(fv->SelectItem(indiceDesktop, SVSI_SELECT | SVSI_DESELECTOTHERS | SVSI_FOCUSED))) {
+        if (!(stato & SVSI_SELECT) && (s.vecchio() || FAILED(fv->SelectItem(indiceDesktop, SVSI_SELECT | SVSI_DESELECTOTHERS | SVSI_FOCUSED)))) {
             fv->Release(); sv->Release();   // (come sotto: niente menu su una selezione che non e' quella del clic, S3)
             if (registro) registro("tasto destro: selezione sul desktop non riuscita, menu di Windows");
             return false;
@@ -432,7 +727,8 @@ inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const c
         if (SUCCEEDED(fv->Item(indice, &pid)) && pid) { fv->GetSelectionState(pid, &stato); CoTaskMemFree(pid); }
         // selezione non riuscita (il file e' sparito intanto): il menu di Windows. Prima il menu di FluidWin restava sul
         // file selezionato prima, e "Elimina" poteva colpire quello (R20261121-002818-S3)
-        if (!(stato & SVSI_SELECT) && FAILED(fv->SelectItem(indice, SVSI_SELECT | SVSI_DESELECTOTHERS | SVSI_FOCUSED))) {
+        indiceClic = indice;
+        if (!(stato & SVSI_SELECT) && (s.vecchio() || FAILED(fv->SelectItem(indice, SVSI_SELECT | SVSI_DESELECTOTHERS | SVSI_FOCUSED)))) {
             fv->Release(); sv->Release();
             if (registro) registro("tasto destro: selezione non riuscita, menu di Windows");
             return false;
@@ -448,11 +744,30 @@ inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const c
     // restava di A con Condividi su B, R20261121-120822 su S4). Solo l'elenco degli elementi: i percorsi dopo
     IShellItemArray* selezione = nullptr;
     if (cm && cosa == 1 && fv && FAILED(fv->GetSelection(FALSE, &selezione))) selezione = nullptr;
+    // il menu e' davvero quello del file cliccato? Se intanto la selezione e' cambiata (una freccia, un altro programma)
+    // l'elemento del clic non e' piu' selezionato: niente menu, o "Elimina" colpirebbe un altro file
+    if (cm && cosa == 1) {
+        bool suo = false;
+        if (indiceClic >= 0) {
+            DWORD stato = 0; PITEMID_CHILD pid = nullptr;
+            if (fv && SUCCEEDED(fv->Item(indiceClic, &pid)) && pid) { suo = SUCCEEDED(fv->GetSelectionState(pid, &stato)) && (stato & SVSI_SELECT); CoTaskMemFree(pid); }
+        } else if (selClic.p) { BOOL si = FALSE; suo = SUCCEEDED(selClic.p->get_CurrentIsSelected(&si)) && si; }
+        if (!suo || s.vecchio()) {
+            if (registro) registro("tasto destro: la selezione e' cambiata mentre si preparava il menu, non si apre");
+            cm->Release(); cm = nullptr;
+        }
+    }
+    mioTurno.unlock();
     if (cm) {
         HMENU m = CreatePopupMenu();
+        if (const int p = provaLenta) Sleep((DWORD)p);
         const HRESULT hrQ = cm->QueryContextMenu(m, 0, 1, 0x7EFF, CMF_NORMAL | CMF_CANRENAME);
-        if (FAILED(hrQ) && registro) { char b[120]; snprintf(b, 120, "tasto destro: menu della shell non riempito (0x%08lx), menu di Windows", (unsigned long)hrQ); registro(b); }
-        if (SUCCEEDED(hrQ)) {
+        // Riempito ma con un errore: succede quando si lamenta una delle estensioni (0x80070057, un'icona del desktop
+        // su undici sempre e altre due ogni tanto). Le voci sono le stesse, con gli stessi numeri, di quando risponde
+        // bene (confrontate): vale il menu, non il codice. Prima il clic tornava a Windows
+        const bool pieno = GetMenuItemCount(m) > 0;
+        if (FAILED(hrQ) && registro) { char b[140]; snprintf(b, 140, "tasto destro: la shell risponde 0x%08lx, %s", (unsigned long)hrQ, pieno ? "ma il menu c'e': si usa" : "menu vuoto, menu di Windows"); registro(b); }
+        if (SUCCEEDED(hrQ) || pieno) {
             tShell = ms();
             IContextMenu2* cm2 = nullptr; IContextMenu3* cm3 = nullptr;
             cm->QueryInterface(IID_PPV_ARGS(&cm2)); cm->QueryInterface(IID_PPV_ARGS(&cm3));
@@ -475,7 +790,7 @@ inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const c
             // fra le altre opzioni, a volte per niente): se c'e' sotto la freccia sale fra le principali, se manca lo
             // aggiunge FluidWin (ShellExecute "runas" sul file)
             const UINT ID_ADMIN = 0x7F00;
-            std::wstring file = cosa == 1 ? percorsoSelezionato(fv) : L"";
+            std::wstring file = cosa == 1 ? percorsoSelezionato(selezione) : L"";
             if (!file.empty()) {
                 std::wstring est = file.substr(file.find_last_of(L'.') == std::wstring::npos ? file.size() : file.find_last_of(L'.'));
                 est = minuscolo(est);
@@ -502,10 +817,6 @@ inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const c
             for (auto& v : principali) voci.push_back(v);
             if (!proprieta.empty()) { if (!principali.empty()) voci.push_back(menu::separatore()); for (auto& v : proprieta) voci.push_back(v); }
             for (auto& v : altre) voci.push_back(v);
-            auto prepara = [cm2, cm3](HMENU s) {   // i sottomenu della shell ("Invia a", "Apri con", "Nuovo") si riempiono ora
-                if (cm3) { LRESULT r = 0; cm3->HandleMenuMsg2(WM_INITMENUPOPUP, (WPARAM)s, 0, &r); }
-                else if (cm2) cm2->HandleMenuMsg(WM_INITMENUPOPUP, (WPARAM)s, 0);
-            };
             if (voci.empty() && registro) registro("tasto destro: menu della shell senza voci, menu di Windows");
             if (!voci.empty()) {
                 ok = true;
@@ -515,8 +826,14 @@ inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const c
                              cosa == 1 ? "file" : "sfondo", ms(), tVista, tElemento - tVista, tShell - tElemento, ms() - tShell);
                     registro(b);
                 }
-                SetForegroundWindow(proprietario);
-                const UINT cmd = menu::mostra(voci, pt, proprietario, false, prepara);
+                // il menu lo mostra il thread principale; qui si aspetta che cosa si e' scelto
+                s.voci = voci;
+                UINT cmd = 0; HMENU daRiempire = nullptr;
+                if (avvisa(presa, A_MENU)) {
+                    Ordine o;
+                    while ((o = s.aspetta(cmd, daRiempire)) == O_SOTTOMENU) { riempiSotto(cm2, cm3, daRiempire); s.sottomenuFatto(); }
+                    if (o != O_COMANDO) cmd = 0;
+                }
                 // Rinomina e Condividi: comandi interni di Esplora file, che chiamati da un altro processo non fanno
                 // niente (provato: Rinomina E_NOTIMPL, Condividi nessuna finestra). Li fa FluidWin (vedi rinomina e
                 // condividi.h); se non riesce prova comunque il comando del menu
@@ -538,15 +855,20 @@ inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const c
                     fatto = rinomina(fv, radice, cliccato);
                     if (registro) registro(fatto ? "tasto destro: rinomina (casella del nome nella vista)" : "tasto destro: rinomina non riuscita, comando del menu");
                 } else if (quale == menu::I_CONDIVIDI) {
-                    fatto = condividi::file(percorsiSelezionati(selezione), pt, radice, registro);
+                    // (la finestra di condivisione e' del thread principale: da qui solo i percorsi)
+                    s.condivisi = percorsiSelezionati(selezione);
+                    UINT nc = 0; HMENU ns = nullptr;
+                    fatto = !avvisa(presa, A_CONDIVIDI) || s.aspetta(nc, ns) != O_SENZA_CONDIVIDI;
                 }
-                if (cmd == ID_ADMIN) ShellExecuteW(radice, L"runas", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                // (NOASYNC: finito il comando il thread chiude COM, un avvio lasciato a meta' si perderebbe. Vedi pool::apri)
+                if (cmd == ID_ADMIN) {
+                    SHELLEXECUTEINFOW se{}; se.cbSize = sizeof(se); se.fMask = SEE_MASK_NOASYNC; se.hwnd = radice;
+                    se.lpVerb = L"runas"; se.lpFile = file.c_str(); se.nShow = SW_SHOWNORMAL;
+                    comandi++; ShellExecuteExW(&se); comandi--;
+                }
                 else if (cmd > 0 && !fatto) {
                     SetForegroundWindow(radice);   // (incolla, annulla... agiscono sulla vista)
-                    CMINVOKECOMMANDINFOEX ci{}; ci.cbSize = sizeof(ci); ci.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
-                    ci.hwnd = radice; ci.lpVerb = MAKEINTRESOURCEA(cmd - 1); ci.lpVerbW = MAKEINTRESOURCEW(cmd - 1);
-                    ci.nShow = SW_SHOWNORMAL; ci.ptInvoke = pt;
-                    const HRESULT hr = cm->InvokeCommand((CMINVOKECOMMANDINFO*)&ci);
+                    const HRESULT hr = esegui(cm, cmd, radice, pt, registro);
                     if (FAILED(hr) && registro) {   // (altri comandi interni come questi si vedono qui)
                         char b[200]; snprintf(b, 200, "tasto destro: comando '%ls' non eseguito (0x%08lx)", cmd ? std::wstring([&] { for (const auto& x : voci) if (x.id == cmd) return x.testo; return std::wstring(); }()).c_str() : L"", (unsigned long)hr);
                         registro(b);
@@ -556,13 +878,47 @@ inline bool mostra(POINT pt, HWND proprietario, const std::function<void(const c
             if (cm3) cm3->Release();
             if (cm2) cm2->Release();
         }
+        std::vector<HBITMAP> icone;
+        IClientSecurity* lontano = nullptr;
+        if (SUCCEEDED(cm->QueryInterface(IID_PPV_ARGS(&lontano))) && lontano) { lontano->Release(); iconeDi(m, icone); }
         DestroyMenu(m);
         cm->Release();
+        size_t liberate = 0;
+        for (HBITMAP b : icone) if (GetObjectType(b) == OBJ_BITMAP && DeleteObject(b)) liberate++;
+        if (registro && !icone.empty()) { char b[80]; snprintf(b, 80, "tasto destro: icone del menu %d, liberate %d", (int)icone.size(), (int)liberate); registro(b); }
     }
     if (selezione) selezione->Release();
     if (fv) fv->Release();
     sv->Release();
     return ok;
+}
+
+// Comincia il lavoro di un clic (dal thread principale; s con i suoi dati gia' scritti). false: non partito, il clic
+// torna a Windows. Un comando con una finestra sua (conferma di Elimina) tiene vivo il thread finche' non si chiude;
+// il limite e' per un Explorer bloccato su cui si insiste a cliccare
+inline bool comincia(const Presa& s) {
+    // (quelli che eseguono un comando non contano: una finestra lasciata aperta non e' una shell ferma)
+    if (!s->sveglia || vive - comandi >= 8) return false;
+    auto* p = new Presa(s);
+    vive++;
+    const HANDLE t = CreateThread(nullptr, 0, [](LPVOID x) -> DWORD {
+        {
+            const std::unique_ptr<Presa> p((Presa*)x);
+            const HRESULT ole = OleInitialize(nullptr);
+            auto* tr = new Trattenuto;
+            if (SUCCEEDED(SHCreateThreadRef(&tr->conto, &tr->rif)) && tr->rif) { SHSetThreadRef(tr->rif); trattenuto() = tr; }
+            if (FAILED(ole) || !((*p)->app ? corriApp(*p) : corri(*p))) avvisa(*p, A_FALLITO);
+            // (chi tiene ancora il riferimento scrivera' nel conto: allora non si libera)
+            if (tr->rif) { SHSetThreadRef(nullptr); trattenuto() = nullptr; tr->rif->Release(); }
+            if (tr->adesso() <= 0) delete tr;
+            if (SUCCEEDED(ole)) OleUninitialize();
+        }
+        vive--;
+        return 0;
+    }, p, 0, nullptr);
+    if (!t) { vive--; delete p; return false; }
+    CloseHandle(t);
+    return true;
 }
 
 }  // namespace destro
